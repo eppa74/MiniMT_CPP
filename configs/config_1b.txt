@@ -1,0 +1,9 @@
+vocab_size 32000
+n_embd 2048
+n_head 16
+n_kv_head 4
+n_layer 20
+block_size 512
+ff_dim 5504
+rope_theta 10000
+norm_eps 1e-5
