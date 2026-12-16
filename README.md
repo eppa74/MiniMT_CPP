@@ -1,4 +1,3 @@
-
 # MiniMT_CPP
 
 [English Version](./README_EN.md)
@@ -579,14 +578,14 @@ cmake --build build -j
 
 十四、路线图
 
-☐ 多卡 DDP / 梯度同步
-☐ SDPA / FlashAttention 加速长上下文
-☐ BF16 混合精度与更省显存的优化器
-☐ MoE 稀疏专家实验
-☐ 更多人类风格 / 角色 / 思维链 SFT 数据
-☐ 导出 GGUF / 端侧推理接入
-☐ 安卓 JNI / APK 推理壳
-☐ 与文件管理器 / 代码编辑器整合的本地 AI 工具
+☐ 多卡 DDP / 梯度同步                        
+☐ SDPA / FlashAttention 加速长上下文          
+☐ BF16 混合精度与更省显存的优化器                
+☐ MoE 稀疏专家实验                             
+☐ 更多人类风格 / 角色 / 思维链 SFT 数据            
+☐ 导出 GGUF / 端侧推理接入                      
+☐ 安卓 JNI / APK 推理壳                         
+☐ 与文件管理器 / 代码编辑器整合的本地 AI 工具      
 
 ---
 
