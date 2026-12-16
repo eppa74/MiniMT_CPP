@@ -1,8 +1,12 @@
+
 # MiniMT_CPP
-[README_EN.md](./README_EN.md)
+
+[English Version](./README_EN.md)
+
 > 📖 **完整全流程命令请看：[命令集.md](./命令集.md)**
 >
 > 包含电脑端 / 服务器端、手机端 Termux、Python 生成 tokenizer / tokens.bin / sft.bin、预训练、SFT、推理、断点续训和全部文件清单。
+
 一个用 **C++ + LibTorch** 从底层手写的现代小型大语言模型项目。
 
 它不是“作为 AI 助手，我很乐意为您服务”的套壳聊天机器人，而是尽量把一个小型 LLM 的关键链路完整走通：
@@ -16,16 +20,19 @@
 - Linux / WSL2 + CUDA 服务器正式训练
 - 为后续人类风格、角色风格、`<think>` 思维链数据微调提供骨架
 
-> 本仓库**不包含**data/raw/*.jsonl          原始训练语料
-data/sft_think.jsonl      SFT 思维链原始数据
-data/tokens.bin           由 prepare_data.py 生成
-data/sft.bin              由 prepare_data.py 生成
-data/test_tokens.bin      手机冒烟测试随机 token
-tokenizer/tokenizer.json  由 prepare_data.py 生成
-tokenizer/vocab.txt       由 prepare_data.py 生成
-tokenizer/merges.txt      由 prepare_data.py 生成
-ckpt/*.pt                 训练生成的权重
-ckpt/*step*.txt           断点续训步数文件`。  
+> 本仓库**不包含**以下文件：
+>
+> - `data/raw/*.jsonl`：原始训练语料
+> - `data/sft_think.jsonl`：SFT 思维链原始数据
+> - `data/tokens.bin`：由 `prepare_data.py` 生成
+> - `data/sft.bin`：由 `prepare_data.py` 生成
+> - `data/test_tokens.bin`：手机冒烟测试随机 token
+> - `tokenizer/tokenizer.json`：由 `prepare_data.py` 生成
+> - `tokenizer/vocab.txt`：由 `prepare_data.py` 生成
+> - `tokenizer/merges.txt`：由 `prepare_data.py` 生成
+> - `ckpt/*.pt`：训练生成的权重
+> - `ckpt/*step*.txt`：断点续训步数文件
+>
 > 这些文件体积大，应由使用者在本地准备或生成。GitHub 仓库只保留代码、配置、脚本和文档。
 
 ---
@@ -35,6 +42,8 @@ ckpt/*step*.txt           断点续训步数文件`。
 ```text
 MiniMT_CPP/
 ├── README.md
+├── README_EN.md
+├── 命令集.md
 ├── .gitignore
 ├── CMakeLists.txt
 ├── config.h
@@ -50,3 +59,548 @@ MiniMT_CPP/
 │   ├── config_1b.txt
 │   └── config_smoke.txt
 └── commands_1b_server.txt
+```
+
+仓库包含
+
+· config.h：模型配置读写
+· tokenizer.h：ByteLevel BPE 的 C++ 实现
+· dataset.h：tokens.bin / sft.bin 的 mmap 读取与 loss mask
+· model.h：RMSNorm / RoPE / GQA / SwiGLU / KV Cache 模型
+· prepare_data.py：BPE 训练、tokens.bin、sft.bin 生成
+· train_pretrain.cpp：预训练，启动时交互选择 0.5B / 1B
+· train_sft.cpp：SFT / <think> 思维链微调
+· infer.cpp：KV Cache 推理
+· CMakeLists.txt：Linux / WSL2 / 服务器编译
+· configs/：0.5B、1B、smoke 配置
+· commands_1b_server.txt：服务器训练命令速查
+
+仓库不包含
+
+```text
+data/raw/*.jsonl          原始训练语料
+data/sft_think.jsonl      SFT 思维链原始数据
+data/tokens.bin           由 prepare_data.py 生成
+data/sft.bin              由 prepare_data.py 生成
+data/test_tokens.bin      手机冒烟测试随机 token
+tokenizer/tokenizer.json  由 prepare_data.py 生成
+tokenizer/vocab.txt       由 prepare_data.py 生成
+tokenizer/merges.txt      由 prepare_data.py 生成
+ckpt/*.pt                 训练生成的权重
+ckpt/*step*.txt           断点续训步数文件
+```
+
+Git 不追踪空文件夹。首次本地运行前先建目录：
+
+```bash
+mkdir -p data/raw ckpt tokenizer configs
+```
+
+---
+
+二、模型配置
+
+0.5B
+
+configs/config_0.5b.txt
+
+```text
+vocab_size 32000
+n_embd 1280
+n_head 16
+n_kv_head 4
+n_layer 24
+block_size 512
+ff_dim 3456
+rope_theta 10000
+norm_eps 1e-5
+```
+
+约 5 亿参数。
+
+1B
+
+configs/config_1b.txt
+
+```text
+vocab_size 32000
+n_embd 2048
+n_head 16
+n_kv_head 4
+n_layer 20
+block_size 512
+ff_dim 5504
+rope_theta 10000
+norm_eps 1e-5
+```
+
+约 1.02B 参数。
+
+smoke
+
+configs/config_smoke.txt
+
+```text
+vocab_size 32000
+n_embd 128
+n_head 4
+n_kv_head 2
+n_layer 2
+block_size 64
+ff_dim 344
+rope_theta 10000
+norm_eps 1e-5
+```
+
+只用于手机 / Termux 编译验证和最小前向、反向、保存测试，不具备实际语言能力。
+
+---
+
+三、环境准备
+
+1. Linux / WSL2 / GPU 服务器
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake python3 python3-pip
+pip install numpy tokenizers
+```
+
+下载对应版本 LibTorch，解压到例如 ~/libtorch：
+
+```bash
+export LIBTORCH=$HOME/libtorch
+export LD_LIBRARY_PATH=$LIBTORCH/lib:$LD_LIBRARY_PATH
+```
+
+CUDA 版编译时使用 -DUSE_CUDA=ON，并在代码中通过 USE_CUDA 宏切换设备。
+
+2. 手机 Termux
+
+· 使用 F-Droid 或 GitHub 版 Termux，不建议用 Play Store 旧版
+· 安装 clang、cmake、Python、PyTorch C++ 库
+· 安卓共享存储 /storage/... 不能直接执行二进制，需要先复制到 ~ 再运行
+· 手机只建议编译验证和 smoke 测试，不要真正训练 0.5B / 1B 全参数
+
+---
+
+四、数据准备
+
+1. 原始语料
+
+放到：
+
+```text
+data/raw/lccc.jsonl
+```
+
+每行至少：
+
+```json
+{"text": "一段中文语料"}
+```
+
+纯文本行也兼容。可以放多个 .jsonl 文件。
+
+2. 训练 BPE 分词器
+
+```bash
+cd MiniMT_CPP
+
+python3 prepare_data.py \
+  --mode tokenizer \
+  --inputs data/raw/*.jsonl \
+  --vocab-size 32000 \
+  --tokenizer-dir tokenizer
+```
+
+生成：
+
+```text
+tokenizer/tokenizer.json
+tokenizer/vocab.txt
+tokenizer/merges.txt
+```
+
+词表一旦生成后，预训练、SFT、推理都必须使用同一份，否则 embedding 和输出层形状对不上。
+
+3. 生成预训练 tokens.bin
+
+```bash
+python3 prepare_data.py \
+  --mode pretrain \
+  --inputs data/raw/*.jsonl \
+  --tokenizer-dir tokenizer \
+  --out data/tokens.bin
+```
+
+tokens.bin 是 uint16 的 token ID 流，不是文本，不要用文本编辑器直接打开。
+
+4. 生成 SFT 数据
+
+准备 data/sft_think.jsonl：
+
+```json
+{"prompt": "问题", "thinking": "简短思考过程", "answer": "最终回答"}
+```
+
+转换：
+
+```bash
+python3 prepare_data.py \
+  --mode sft \
+  --input data/sft_think.jsonl \
+  --tokenizer-dir tokenizer \
+  --block-size 512 \
+  --out data/sft.bin
+```
+
+SFT 使用格式：
+
+```text
+<|user|>问题<|assistant|><think>思考</think>回答<|end|>
+```
+
+训练时对 prompt 部分做 loss mask，只训练 assistant / think / answer 部分。
+
+---
+
+五、编译
+
+Linux / WSL2
+
+```bash
+cd MiniMT_CPP
+
+# CUDA 版
+cmake -B build -DCMAKE_PREFIX_PATH=$LIBTORCH -DUSE_CUDA=ON
+cmake --build build -j
+
+# CPU 版
+cmake -B build -DCMAKE_PREFIX_PATH=$LIBTORCH -DUSE_CUDA=OFF
+cmake --build build -j
+```
+
+Termux 直接 clang++ 编译示例
+
+```bash
+export TORCH_INC=$PREFIX/lib/python3.14/site-packages/torch/include
+export TORCH_API=$TORCH_INC/torch/csrc/api/include
+export TORCH_LIB=$PREFIX/lib/python3.14/site-packages/torch/lib
+
+clang++ train_pretrain.cpp -o train_pretrain \
+-D_GLIBCXX_USE_CXX11_ABI=1 \
+-I$TORCH_INC -I$TORCH_API -L$TORCH_LIB \
+-ltorch -ltorch_cpu -lc10 \
+-std=c++20 -O1
+
+cp train_pretrain ~/train_pretrain
+chmod +x ~/train_pretrain
+cd ~
+export LD_LIBRARY_PATH=$TORCH_LIB:$LD_LIBRARY_PATH
+```
+
+---
+
+六、预训练
+
+train_pretrain 启动后会在终端交互选择模型规模：
+
+```text
+选择训练模型：
+  y = 0.5B（新 Modern 架构，约 500M）
+  n = 1B  （约 1.02B）
+输入 y 或 n:
+```
+
+· 输入 y：使用 configs/config_0.5b.txt、ckpt/minimind_0.5b.pt、ckpt/pretrain_step_0.5b.txt
+· 输入 n：使用 configs/config_1b.txt、ckpt/minimind_1b.pt、ckpt/pretrain_step_1b.txt
+
+运行：
+
+```bash
+./build/train_pretrain \
+  --data data/tokens.bin \
+  --vocab tokenizer/vocab.txt \
+  --steps 100000 \
+  --grad-accum 8 \
+  --lr 3e-4 \
+  --min-lr 3e-5 \
+  --warmup 500 \
+  --save-every 100 \
+  --threads 8
+```
+
+也可以显式覆盖路径：
+
+```bash
+./build/train_pretrain \
+  --data data/tokens.bin \
+  --vocab tokenizer/vocab.txt \
+  --config configs/config_1b.txt \
+  --ckpt ckpt/minimind_1b.pt \
+  --step-file ckpt/pretrain_step_1b.txt
+```
+
+断点续训
+
+权重和步数文件分开保存。重启同一模型选择后会自动读取：
+
+```text
+ckpt/minimind_0.5b.pt + ckpt/pretrain_step_0.5b.txt
+ckpt/minimind_1b.pt   + ckpt/pretrain_step_1b.txt
+```
+
+OOM 被杀后可直接重新运行，也可以套自动重启：
+
+```bash
+while true; do
+  ./build/train_pretrain \
+    --data data/tokens.bin \
+    --vocab tokenizer/vocab.txt \
+    --steps 100000 \
+    --grad-accum 8 \
+    --lr 3e-4 \
+    --min-lr 3e-5 \
+    --warmup 500 \
+    --save-every 100
+  echo "进程退出，5 秒后从断点继续..."
+  sleep 5
+done
+```
+
+---
+
+七、SFT / 思维链微调
+
+```bash
+./build/train_sft \
+  --data data/sft.bin \
+  --config configs/config_1b.txt \
+  --base ckpt/minimind_1b.pt \
+  --out ckpt/minimind_1b_sft.pt \
+  --step-file ckpt/sft_step.txt \
+  --steps 5000 \
+  --grad-accum 4 \
+  --lr 1e-4 \
+  --save-every 200
+```
+
+---
+
+八、推理
+
+```bash
+./build/infer \
+  --config configs/config_1b.txt \
+  --vocab tokenizer/vocab.txt \
+  --merges tokenizer/merges.txt \
+  --ckpt ckpt/minimind_1b_sft.pt \
+  --max-new 512 \
+  --temp 0.7 \
+  --top-k 40 \
+  --top-p 0.9 \
+  --rep-penalty 1.1
+```
+
+输出分两段：
+
+```text
+[思考] ...
+[回答] ...
+```
+
+支持 KV Cache、temperature、top-k、top-p、repetition penalty。
+
+---
+
+九、手机 Termux 冒烟测试
+
+手机不要跑 0.5B / 1B 正式训练，只验证编译和最小链路。
+
+生成随机 test_tokens.bin：
+
+```bash
+python3 - << 'PY'
+import numpy as np
+arr = np.random.randint(0, 100, size=10000, dtype=np.uint16)
+arr.tofile("data/test_tokens.bin")
+PY
+```
+
+用 config_smoke.txt 跑 2 步：
+
+```bash
+cd ~
+export LD_LIBRARY_PATH=$TORCH_LIB:$LD_LIBRARY_PATH
+
+./train_pretrain \
+  --data /storage/emulated/0/My_500M_AI/MiniMT_CPP/data/test_tokens.bin \
+  --config /storage/emulated/0/My_500M_AI/MiniMT_CPP/configs/config_smoke.txt \
+  --vocab /storage/emulated/0/My_500M_AI/MiniMT_CPP/tokenizer/vocab.txt \
+  --ckpt ~/smoke_1b.pt \
+  --step-file ~/smoke_step.txt \
+  --steps 2 \
+  --grad-accum 1 \
+  --save-every 1 \
+  --threads 1
+```
+
+---
+
+十、硬件与数据现实
+
+0.5B
+
+· 推理 / LoRA：16G～24G 卡即可
+· 全参预训练：24G 可极限折腾，48G / 80G 更稳
+· 单卡 4090 需要 SGD、小上下文、梯度累积、频繁存档、接受 OOM 重启
+
+1B
+
+· 推理 / LoRA：16G～24G 够用
+· 全参预训练：24G 需要极限优化；48G / 80G 更稳
+· 1B 从零训练实际数据量远大于 LCCC 的 100 多万字，通常需要几十 B token 级语料，具体取决于目标和数据质量
+
+手机
+
+· Termux 只适合编译验证和 smoke 测试
+· 共享存储不能直接执行二进制
+· 不要用手机硬训全参数 0.5B / 1B
+
+GitHub
+
+· 不放大数据集、tokenizer 产物、tokens.bin、sft.bin、.pt 权重
+· 单文件不要超过 25MB，大文件分片或外链
+· App 不能直接建空文件夹，上传时在路径里写完整路径，例如 data/raw/lccc_sample.jsonl
+
+---
+
+十一、注意事项
+
+1. 旧 473M ZSR-CPP 权重不能直接加载到新架构
+      旧版是 LayerNorm + 普通 Attention；新版是 RMSNorm + RoPE + GQA + SwiGLU，形状和模块名不同。
+2. 词表必须固定
+      一旦生成 tokenizer/vocab.txt，预训练、SFT、推理都用同一个。
+3. 结构变了就换新 checkpoint 名
+      修改 n_embd / n_head / n_kv_head / n_layer / ff_dim / vocab_size / block_size 后不能加载旧 .pt。
+4. <think> 只是训练格式
+      真正推理能力取决于数据质量、模型规模和训练量；标签本身不等于真实深度推理。
+5. Git 不追踪空文件夹
+      首次本地运行前手动建 data/raw、ckpt、tokenizer、configs。
+6. .gitignore 要生效
+      防止把大权重、tokens.bin、sft.bin、原始语料误提交。
+
+---
+
+十二、推荐 .gitignore
+
+```gitignore
+data/raw/*.jsonl
+data/tokens.bin
+data/sft.bin
+data/test_tokens.bin
+data/sft_think.jsonl
+tokenizer/tokenizer.json
+tokenizer/vocab.txt
+tokenizer/merges.txt
+ckpt/
+*.pt
+*.bin
+*.log
+__pycache__/
+build/
+```
+
+---
+
+十三、常用命令速查
+
+```bash
+# 建目录
+mkdir -p data/raw ckpt tokenizer configs
+
+# 训练 BPE
+python3 prepare_data.py \
+  --mode tokenizer \
+  --inputs data/raw/*.jsonl \
+  --vocab-size 32000 \
+  --tokenizer-dir tokenizer
+
+# 生成 tokens.bin
+python3 prepare_data.py \
+  --mode pretrain \
+  --inputs data/raw/*.jsonl \
+  --tokenizer-dir tokenizer \
+  --out data/tokens.bin
+
+# 生成 sft.bin
+python3 prepare_data.py \
+  --mode sft \
+  --input data/sft_think.jsonl \
+  --tokenizer-dir tokenizer \
+  --block-size 512 \
+  --out data/sft.bin
+
+# 编译 CUDA
+cmake -B build -DCMAKE_PREFIX_PATH=$LIBTORCH -DUSE_CUDA=ON
+cmake --build build -j
+
+# 预训练（启动后输入 y=0.5B / n=1B）
+./build/train_pretrain \
+  --data data/tokens.bin \
+  --vocab tokenizer/vocab.txt \
+  --grad-accum 8 \
+  --save-every 100
+
+# SFT
+./build/train_sft \
+  --data data/sft.bin \
+  --config configs/config_1b.txt \
+  --base ckpt/minimind_1b.pt \
+  --out ckpt/minimind_1b_sft.pt \
+  --steps 5000 \
+  --grad-accum 4 \
+  --lr 1e-4
+
+# 推理
+./build/infer \
+  --config configs/config_1b.txt \
+  --vocab tokenizer/vocab.txt \
+  --merges tokenizer/merges.txt \
+  --ckpt ckpt/minimind_1b_sft.pt \
+  --max-new 512 \
+  --temp 0.7 \
+  --top-k 40 \
+  --top-p 0.9
+```
+
+---
+
+十四、路线图
+
+☐ 多卡 DDP / 梯度同步
+☐ SDPA / FlashAttention 加速长上下文
+☐ BF16 混合精度与更省显存的优化器
+☐ MoE 稀疏专家实验
+☐ 更多人类风格 / 角色 / 思维链 SFT 数据
+☐ 导出 GGUF / 端侧推理接入
+☐ 安卓 JNI / APK 推理壳
+☐ 与文件管理器 / 代码编辑器整合的本地 AI 工具
+
+---
+
+十五、说明与致谢
+
+· PyTorch / LibTorch
+· HuggingFace Tokenizers
+· 开源社区 MiniMind、llama.cpp 等小模型与端侧推理项目
+· 所有在手机上硬跑大模型、被 Termux OOM 和安卓杀后台折磨过的极客
+
+---
+
+License
+
+请根据你的意愿补充许可证文件（如 MIT / Apache-2.0）。如果暂无许可证，GitHub 默认保留所有权利。
+
+```
