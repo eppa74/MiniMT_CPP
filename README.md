@@ -591,9 +591,9 @@ cmake --build build -j
 
 十五、说明与致谢
 
-· PyTorch / LibTorch
-· HuggingFace Tokenizers
-· 致 开源社区 MiniMind、llama.cpp 等小模型与端侧推理项目
-· 致 所有在手机上硬跑大模型、被 Termux OOM 和安卓杀后台折磨过的极客
+· PyTorch / LibTorch                      
+· HuggingFace Tokenizers                   
+· 致 开源社区 MiniMind、llama.cpp 等小模型与端侧推理项目                                
+· 致 所有在手机上硬跑大模型、被 Termux OOM 和安卓杀后台折磨过的极客                          
 
 ---
