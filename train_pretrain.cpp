@@ -53,14 +53,79 @@ void clip_grad_norm(torch::nn::Module& model, double max_norm = 1.0) {
     }
 }
 
+void apply_config_1b(ModelConfig& cfg) {
+    cfg.vocab_size = 32000;
+    cfg.n_embd = 2048;
+    cfg.n_head = 16;
+    cfg.n_kv_head = 4;
+    cfg.n_layer = 20;
+    cfg.block_size = 512;
+    cfg.ff_dim = 5504;
+    cfg.rope_theta = 10000.0f;
+    cfg.norm_eps = 1e-5f;
+}
+
+void apply_config_0p5b(ModelConfig& cfg) {
+    cfg.vocab_size = 32000;
+    cfg.n_embd = 1280;
+    cfg.n_head = 16;
+    cfg.n_kv_head = 4;
+    cfg.n_layer = 24;
+    cfg.block_size = 512;
+    cfg.ff_dim = 3456;
+    cfg.rope_theta = 10000.0f;
+    cfg.norm_eps = 1e-5f;
+}
+
+std::string ask_model_choice() {
+    std::string choice;
+    while (true) {
+        std::cout << "========================================\n";
+        std::cout << "选择训练模型：\n";
+        std::cout << "  y = 0.5B（新 Modern 架构，约 500M）\n";
+        std::cout << "  n = 1B  （约 1.02B）\n";
+        std::cout << "输入 y 或 n: ";
+        std::getline(std::cin, choice);
+
+        if (choice == "y" || choice == "Y") return "0.5b";
+        if (choice == "n" || choice == "N") return "1b";
+
+        std::cout << "输入无效，请重新输入。\n";
+    }
+}
+
 int main(int argc, char** argv) {
     torch::set_num_threads(arg_int(argc, argv, "--threads", 8));
 
     std::string data_path = arg_value(argc, argv, "--data", "data/tokens.bin");
-    std::string config_path = arg_value(argc, argv, "--config", "configs/config_1b.txt");
     std::string vocab_path = arg_value(argc, argv, "--vocab", "tokenizer/vocab.txt");
-    std::string ckpt_path = arg_value(argc, argv, "--ckpt", "ckpt/minimind_1b.pt");
-    std::string step_file = arg_value(argc, argv, "--step-file", "ckpt/pretrain_step.txt");
+
+    // 先让用户选择模型规模
+    std::string model_choice = ask_model_choice();
+
+    ModelConfig cfg;
+    std::string default_config_path;
+    std::string default_ckpt_path;
+    std::string default_step_file;
+
+    if (model_choice == "1b") {
+        apply_config_1b(cfg);
+        default_config_path = "configs/config_1b.txt";
+        default_ckpt_path = "ckpt/minimind_1b.pt";
+        default_step_file = "ckpt/pretrain_step_1b.txt";
+        std::cout << "已选择：1B 模型\n";
+    } else {
+        apply_config_0p5b(cfg);
+        default_config_path = "configs/config_0.5b.txt";
+        default_ckpt_path = "ckpt/minimind_0.5b.pt";
+        default_step_file = "ckpt/pretrain_step_0.5b.txt";
+        std::cout << "已选择：0.5B 模型\n";
+    }
+
+    // 命令行显式覆盖路径，默认使用上面选择对应的路径
+    std::string config_path = arg_value(argc, argv, "--config", default_config_path);
+    std::string ckpt_path = arg_value(argc, argv, "--ckpt", default_ckpt_path);
+    std::string step_file = arg_value(argc, argv, "--step-file", default_step_file);
 
     int total_steps = arg_int(argc, argv, "--steps", 100000);
     int grad_accum = arg_int(argc, argv, "--grad-accum", 8);
@@ -69,13 +134,24 @@ int main(int argc, char** argv) {
     float max_lr = arg_float(argc, argv, "--lr", 3e-4f);
     float min_lr = arg_float(argc, argv, "--min-lr", 3e-5f);
 
-    ModelConfig cfg;
-    load_config(cfg, config_path);
-    if (count_lines(vocab_path) > 0) cfg.vocab_size = count_lines(vocab_path);
+    // 如果配置目录不存在就创建
+    std::string cfg_dir = config_path.substr(0, config_path.find_last_of('/'));
+    if (!cfg_dir.empty()) {
+        std::string cmd = "mkdir -p " + cfg_dir + " ckpt";
+        std::system(cmd.c_str());
+    }
+
+    // 词表大小以 vocab.txt 实际行数为准
+    int vlines = count_lines(vocab_path);
+    if (vlines > 0) cfg.vocab_size = vlines;
+
+    // 保存本次实际使用的配置，便于以后推理/复现
     save_config(cfg, config_path);
+    std::cout << "配置已保存: " << config_path << "\n";
 
     TokenBinDataset dataset(data_path);
-    std::cout << "tokens: " << dataset.size() << " | vocab: " << cfg.vocab_size
+    std::cout << "tokens: " << dataset.size()
+              << " | vocab: " << cfg.vocab_size
               << " | block: " << cfg.block_size << std::endl;
 
     auto model = std::make_shared<MiniMind1B>(cfg);
@@ -86,6 +162,8 @@ int main(int argc, char** argv) {
     if (std::ifstream(ckpt_path)) {
         std::cout << "load ckpt: " << ckpt_path << std::endl;
         torch::load(model, ckpt_path);
+    } else {
+        std::cout << "未找到已有权重，将随机初始化: " << ckpt_path << std::endl;
     }
 
     torch::Device device(torch::kCPU);
@@ -104,6 +182,9 @@ int main(int argc, char** argv) {
 
     int start_step = (int)read_ll(step_file, 0);
     std::cout << "start step: " << start_step << std::endl;
+    std::cout << "开始训练，按 Ctrl+C 可中断；每 " << save_every
+              << " 步保存到 " << ckpt_path << std::endl;
+
     model->train();
 
     for (int step = start_step; step < total_steps; ++step) {
