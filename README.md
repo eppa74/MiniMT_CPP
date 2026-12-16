@@ -13,7 +13,16 @@
 - Linux / WSL2 + CUDA 服务器正式训练
 - 为后续人类风格、角色风格、`<think>` 思维链数据微调提供骨架
 
-> 本仓库**不包含**训练数据集、tokenizer 词表、`tokens.bin`、`sft.bin`、模型权重 `.pt`。  
+> 本仓库**不包含**data/raw/*.jsonl          原始训练语料
+data/sft_think.jsonl      SFT 思维链原始数据
+data/tokens.bin           由 prepare_data.py 生成
+data/sft.bin              由 prepare_data.py 生成
+data/test_tokens.bin      手机冒烟测试随机 token
+tokenizer/tokenizer.json  由 prepare_data.py 生成
+tokenizer/vocab.txt       由 prepare_data.py 生成
+tokenizer/merges.txt      由 prepare_data.py 生成
+ckpt/*.pt                 训练生成的权重
+ckpt/*step*.txt           断点续训步数文件`。  
 > 这些文件体积大，应由使用者在本地准备或生成。GitHub 仓库只保留代码、配置、脚本和文档。
 
 ---
