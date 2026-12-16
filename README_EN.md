@@ -590,9 +590,10 @@ cmake --build build -j
 
 ---
 
-15. Credits
+## License
 
-· PyTorch / LibTorch
-· HuggingFace Tokenizers
-· Open-source small-model and on-device inference projects such as MiniMind and llama.cpp
-· All geeks who have ever run large models on phones and been tortured by Termux OOM and Android background killing
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
+
+You are free to use, modify, and distribute this project and derivative works, provided derivative works are also open-sourced under the same license and retain the original copyright and license notices.
+
+See the [LICENSE](./LICENSE) file in the repository root for full details.
