@@ -597,3 +597,11 @@ cmake --build build -j
 · 致 所有在手机上硬跑大模型、被 Termux OOM 和安卓杀后台折磨过的极客                          
 
 ---
+
+## License
+
+本项目采用 **GPL-3.0（GNU General Public License v3.0）** 开源协议。
+
+任何人可以自由使用、修改、分发本项目及其衍生作品，但衍生作品必须以相同协议开源，并保留原版权与协议声明。
+
+详见仓库根目录的 [LICENSE](./LICENSE) 文件。
