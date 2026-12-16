@@ -1,6 +1,4 @@
-下面是把这段 README.md 改成英文版的完整内容。我顺手修复了原来“不包含”那段被塞进引用块、格式错乱的问题。
 
-```markdown
 # MiniMT_CPP
 
 > 📖 **Full end-to-end commands: [命令集.md](./命令集.md)**
