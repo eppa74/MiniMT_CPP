@@ -97,7 +97,7 @@ mkdir -p data/raw ckpt tokenizer configs
 
 ---
 
-二、模型配置
+# 二、模型配置
 
 0.5B
 
@@ -155,7 +155,7 @@ norm_eps 1e-5
 
 ---
 
-三、环境准备
+# 三、环境准备
 
 1. Linux / WSL2 / GPU 服务器
 
@@ -183,7 +183,7 @@ CUDA 版编译时使用 -DUSE_CUDA=ON，并在代码中通过 USE_CUDA 宏切换
 
 ---
 
-四、数据准备
+# 四、数据准备
 
 1. 原始语料
 
@@ -264,7 +264,7 @@ SFT 使用格式：
 
 ---
 
-五、编译
+# 五、编译
 
 Linux / WSL2
 
@@ -301,7 +301,7 @@ export LD_LIBRARY_PATH=$TORCH_LIB:$LD_LIBRARY_PATH
 
 ---
 
-六、预训练
+# 六、预训练
 
 train_pretrain 启动后会在终端交互选择模型规模：
 
@@ -370,7 +370,7 @@ done
 
 ---
 
-七、SFT / 思维链微调
+# 七、SFT / 思维链微调
 
 ```bash
 ./build/train_sft \
@@ -387,7 +387,7 @@ done
 
 ---
 
-八、推理
+# 八、推理
 
 ```bash
 ./build/infer \
@@ -413,7 +413,7 @@ done
 
 ---
 
-九、手机 Termux 冒烟测试
+# 九、手机 Termux 冒烟测试
 
 手机不要跑 0.5B / 1B 正式训练，只验证编译和最小链路。
 
@@ -447,7 +447,7 @@ export LD_LIBRARY_PATH=$TORCH_LIB:$LD_LIBRARY_PATH
 
 ---
 
-十、硬件与数据现实
+# 十、硬件与数据现实
 
 0.5B
 
@@ -475,7 +475,7 @@ GitHub
 
 ---
 
-十一、注意事项
+# 十一、注意事项
 
 1. 旧 473M ZSR-CPP 权重不能直接加载到新架构
       旧版是 LayerNorm + 普通 Attention；新版是 RMSNorm + RoPE + GQA + SwiGLU，形状和模块名不同。
@@ -492,7 +492,7 @@ GitHub
 
 ---
 
-十二、推荐 .gitignore
+# 十二、推荐 .gitignore
 
 ```gitignore
 data/raw/*.jsonl
@@ -513,7 +513,7 @@ build/
 
 ---
 
-十三、常用命令速查
+# 十三、常用命令速查
 
 ```bash
 # 建目录
@@ -576,7 +576,7 @@ cmake --build build -j
 
 ---
 
-十四、路线图
+# 十四、路线图
 
 ☐ 多卡 DDP / 梯度同步                        
 ☐ SDPA / FlashAttention 加速长上下文          
@@ -589,7 +589,7 @@ cmake --build build -j
 
 ---
 
-十五、说明与致谢
+# 十五、说明与致谢
 
 · PyTorch / LibTorch                      
 · HuggingFace Tokenizers                   
