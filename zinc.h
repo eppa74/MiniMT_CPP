@@ -2,34 +2,34 @@
 #define ZINC_H
 
 // ============================================
-// 平台检测
+// 平台检测（全部使用 ZINC_ 前缀，默认不污染全局）
 // ============================================
 #ifdef _WIN32
-    #define PLATFORM_WINDOWS
+    #define ZINC_PLATFORM_WINDOWS
     #ifdef _WIN64
-        #define PLATFORM_WIN64
+        #define ZINC_PLATFORM_WIN64
     #else
-        #define PLATFORM_WIN32
+        #define ZINC_PLATFORM_WIN32
     #endif
 #elif defined(__APPLE__)
     #include <TargetConditionals.h>
     #if TARGET_IPHONE_SIMULATOR
-        #define PLATFORM_IOS_SIM
+        #define ZINC_PLATFORM_IOS_SIM
     #elif TARGET_OS_IPHONE
-        #define PLATFORM_IOS
+        #define ZINC_PLATFORM_IOS
     #elif TARGET_OS_MAC
-        #define PLATFORM_MACOS
+        #define ZINC_PLATFORM_MACOS
     #endif
 #elif defined(__ANDROID__)
-    #define PLATFORM_ANDROID
+    #define ZINC_PLATFORM_ANDROID
 #elif defined(__linux__)
-    #define PLATFORM_LINUX
+    #define ZINC_PLATFORM_LINUX
 #elif defined(__unix__)
-    #define PLATFORM_UNIX
+    #define ZINC_PLATFORM_UNIX
 #endif
 
 // ============================================
-// 标准头文件（C++17 / C++20）
+// 标准头
 // ============================================
 #include <iostream>
 #include <iomanip>
@@ -76,7 +76,7 @@
 #include <new>
 #include <stdexcept>
 
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     #ifndef NOMINMAX
         #define NOMINMAX
     #endif
@@ -96,11 +96,10 @@
     #include <time.h>
 #endif
 
-#ifdef PLATFORM_MACOS
+#ifdef ZINC_PLATFORM_MACOS
     #include <mach-o/dyld.h>
 #endif
 
-// 文件系统
 #if __cplusplus >= 201703L
     #include <filesystem>
     namespace fs = std::filesystem;
@@ -120,7 +119,7 @@ using f32 = float;         using f64 = double;
 using str = std::string;
 using cstr = const char*;
 
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     using handle = HANDLE;
     using dword = DWORD;
 #else
@@ -159,7 +158,7 @@ inline auto mksp(Args&&... args) {
 }
 
 // ============================================
-// 3. 跨平台打印 + 格式化
+// 3. 打印与格式化
 // ============================================
 template<typename... Args>
 inline void print(Args&&... args) {
@@ -171,7 +170,7 @@ inline void println(Args&&... args) {
     (std::cout << ... << args) << '\n';
 }
 
-// 简单 {} 占位符格式化，不支持 {:.4f}
+// 仅支持 {} 占位符，不支持 {:.4f}
 template<typename... Args>
 inline str format(const str& fmt_str, Args&&... args) {
     std::ostringstream oss;
@@ -187,7 +186,7 @@ inline str format(const str& fmt_str, Args&&... args) {
     return oss.str();
 }
 
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
 inline void enable_utf8_console() {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
@@ -241,7 +240,7 @@ inline void print_success(Args&&... args) {
 }
 
 // ============================================
-// 4. 跨平台文件路径
+// 4. Path
 // ============================================
 class Path {
     fs::path p_;
@@ -268,7 +267,7 @@ public:
     str string() const { return p_.string(); }
 
     str native() const {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
         auto wstr = p_.wstring();
         if (wstr.empty()) return "";
         int size_needed = WideCharToMultiByte(
@@ -285,7 +284,7 @@ public:
 #endif
     }
 
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     std::wstring wstring() const { return p_.wstring(); }
 #endif
 
@@ -371,7 +370,6 @@ public:
         return fs::remove_all(p_, ec) > 0;
     }
 
-    // 修复：目标存在时先删再重试
     bool rename(const Path& to) const {
         std::error_code ec;
         fs::rename(p_, to.p_, ec);
@@ -418,17 +416,17 @@ inline Path cwd() {
 }
 
 inline Path exe_path() {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     wchar_t buf[MAX_PATH];
     DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     if (len == 0) return Path(".");
     return Path(std::wstring(buf, len));
-#elif defined(PLATFORM_MACOS)
+#elif defined(ZINC_PLATFORM_MACOS)
     char buf[1024];
     uint32_t size = sizeof(buf);
     if (_NSGetExecutablePath(buf, &size) != 0) return Path(".");
     return Path(buf);
-#elif defined(PLATFORM_LINUX) || defined(PLATFORM_ANDROID)
+#elif defined(ZINC_PLATFORM_LINUX) || defined(ZINC_PLATFORM_ANDROID)
     char buf[1024];
     ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (len <= 0) return Path(".");
@@ -440,13 +438,13 @@ inline Path exe_path() {
 }
 
 inline Path home_dir() {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     const char* userprofile = std::getenv("USERPROFILE");
     if (userprofile) return Path(userprofile);
     const char* homedrive = std::getenv("HOMEDRIVE");
     const char* homepath = std::getenv("HOMEPATH");
     if (homedrive && homepath) return Path(str(homedrive) + homepath);
-#elif defined(PLATFORM_LINUX) || defined(PLATFORM_MACOS)
+#elif defined(ZINC_PLATFORM_LINUX) || defined(ZINC_PLATFORM_MACOS)
     const char* home = std::getenv("HOME");
     if (home) return Path(home);
 #endif
@@ -454,7 +452,7 @@ inline Path home_dir() {
 }
 
 inline Path temp_dir() {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     wchar_t buf[MAX_PATH];
     DWORD len = GetTempPathW(MAX_PATH, buf);
     if (len == 0) return Path(".");
@@ -467,7 +465,7 @@ inline Path temp_dir() {
 }
 
 // ============================================
-// 5. 跨平台时间
+// 5. 时间
 // ============================================
 using Clock = std::chrono::steady_clock;
 using TimePoint = std::chrono::steady_clock::time_point;
@@ -500,7 +498,7 @@ inline i64 timestamp_us() {
 inline str format_time(const str& fmt = "%Y-%m-%d %H:%M:%S") {
     std::time_t t = std::time(nullptr);
     std::tm tm{};
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     localtime_s(&tm, &t);
 #else
     localtime_r(&t, &tm);
@@ -513,7 +511,7 @@ inline str format_time(const str& fmt = "%Y-%m-%d %H:%M:%S") {
 inline str format_time(i64 timestamp_ms_val, const str& fmt = "%Y-%m-%d %H:%M:%S") {
     std::time_t t = static_cast<std::time_t>(timestamp_ms_val / 1000);
     std::tm tm{};
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     localtime_s(&tm, &t);
 #else
     localtime_r(&t, &tm);
@@ -555,7 +553,7 @@ public:
 };
 
 // ============================================
-// 6. 跨平台线程
+// 6. 线程
 // ============================================
 using Thread = std::thread;
 using Mutex = std::mutex;
@@ -618,7 +616,6 @@ public:
         }
     }
 
-    // 修复：C++20 移除 std::result_of，改为 invoke_result_t
     template<class F, class... Args>
     auto enqueue(F&& f, Args&&... args)
         -> Future<std::invoke_result_t<F, Args...>>
@@ -643,10 +640,10 @@ using ReadLock = std::shared_lock<std::shared_mutex>;
 using WriteLock = std::unique_lock<std::shared_mutex>;
 
 // ============================================
-// 7. 跨平台环境变量
+// 7. 环境变量
 // ============================================
 inline str get_env(const str& name) {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     size_t sz = 0;
     if (getenv_s(&sz, nullptr, 0, name.c_str()) != 0 || sz == 0) return "";
     str result(sz - 1, 0);
@@ -659,7 +656,7 @@ inline str get_env(const str& name) {
 }
 
 inline bool set_env(const str& name, const str& value) {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     return _putenv_s(name.c_str(), value.c_str()) == 0;
 #else
     return setenv(name.c_str(), value.c_str(), 1) == 0;
@@ -667,7 +664,7 @@ inline bool set_env(const str& name, const str& value) {
 }
 
 inline bool unset_env(const str& name) {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     return _putenv_s(name.c_str(), "") == 0;
 #else
     return unsetenv(name.c_str()) == 0;
@@ -675,7 +672,7 @@ inline bool unset_env(const str& name) {
 }
 
 // ============================================
-// 8. 跨平台文件操作
+// 8. 文件操作
 // ============================================
 inline str read_file(const Path& path) {
     std::ifstream f(path.string(), std::ios::binary);
@@ -729,7 +726,6 @@ inline Vec<str> read_lines(const Path& path) {
     return lines;
 }
 
-// 修复：原来先 remove tmp 再 rename 必失败
 inline bool write_file_atomic(const Path& path, const str& content) {
     Path tmp = path.parent() / Path(path.filename().string() + ".tmp");
     if (!write_file(tmp, content)) return false;
@@ -741,7 +737,7 @@ inline bool write_file_atomic(const Path& path, const str& content) {
 }
 
 // ============================================
-// 9. 跨平台随机数
+// 9. 随机数
 // ============================================
 class Random {
     std::mt19937_64 gen_;
@@ -807,7 +803,7 @@ inline f64 rand_f64(f64 min = 0.0, f64 max = 1.0) { return global_random().next_
 inline bool rand_bool() { return global_random().next_bool(); }
 
 // ============================================
-// 10. 跨平台数学
+// 10. 数学
 // ============================================
 inline constexpr f64 PI = 3.14159265358979323846;
 inline constexpr f64 E = 2.71828182845904523536;
@@ -909,7 +905,7 @@ namespace byteorder {
 }
 
 // ============================================
-// 12. 字符串工具
+// 12. 字符串
 // ============================================
 inline Vec<str> split(const str& s, char delim) {
     Vec<str> tokens;
@@ -994,18 +990,21 @@ inline str join(const str& delim, Args&&... args) {
     return result;
 }
 
-namespace detail {
+// 字面量移到独立命名空间，避免全局 _hash 污染
+namespace zinc_detail {
     inline constexpr u64 fnv1a_hash(const char* str, u64 hash = 1469598103934665603ULL) {
         return *str ? fnv1a_hash(str + 1, (hash ^ u8(*str)) * 1099511628211ULL) : hash;
     }
 }
 
-inline constexpr u64 operator""_hash(const char* str, size_t) {
-    return detail::fnv1a_hash(str);
+namespace zinc_literals {
+    inline constexpr u64 operator""_hash(const char* str, size_t) {
+        return zinc_detail::fnv1a_hash(str);
+    }
 }
 
 // ============================================
-// 13. 调试工具
+// 13. 调试
 // ============================================
 template<typename... T>
 inline constexpr bool always_false = false;
@@ -1015,19 +1014,20 @@ inline constexpr void todo() {
     static_assert(always_false<T...>, "TODO: not implemented");
 }
 
+// 全部改成 ZINC_ 前缀，避免全局 ASSERT / DEBUG_PRINT 污染
 #ifndef NDEBUG
-    // 修复：使用 format，否则 print_error 不解析 {}
-    #define ASSERT(cond) \
+    #define ZINC_ASSERT(...) \
         do { \
-            if (!(cond)) { \
-                print_error(format("ASSERT failed: {} at {}:{}", #cond, __FILE__, __LINE__)); \
+            if (!(__VA_ARGS__)) { \
+                print_error(format("ASSERT failed: {} at {}:{}", \
+                                   #__VA_ARGS__, __FILE__, __LINE__)); \
                 std::abort(); \
             } \
         } while(0)
-    #define DEBUG_PRINT(...) println(__VA_ARGS__)
+    #define ZINC_DEBUG_PRINT(...) println(__VA_ARGS__)
 #else
-    #define ASSERT(cond) ((void)0)
-    #define DEBUG_PRINT(...) ((void)0)
+    #define ZINC_ASSERT(...) ((void)0)
+    #define ZINC_DEBUG_PRINT(...) ((void)0)
 #endif
 
 template<typename F>
@@ -1051,15 +1051,16 @@ inline auto scope_guard(F&& f) {
     return ScopeGuard<std::decay_t<F>>(std::forward<F>(f));
 }
 
-// 修复：两段宏保证 __LINE__ 展开
 #define ZINC_CONCAT_IMPL(a, b) a##b
 #define ZINC_CONCAT(a, b) ZINC_CONCAT_IMPL(a, b)
-#define DEFER(code) auto ZINC_CONCAT(_defer_, __LINE__) = scope_guard([&]() { code; })
+#define ZINC_DEFER(...) \
+    auto ZINC_CONCAT(_zinc_defer_, __LINE__) = \
+        scope_guard([&]() { __VA_ARGS__; })
 
 // ============================================
-// 14. 主函数 / 参数解析
+// 14. 主函数 / 参数
 // ============================================
-#define YU_MAIN int main(int argc, char** argv)
+#define ZINC_MAIN int main(int argc, char** argv)
 
 class Args {
     Vec<str> args_;
@@ -1187,7 +1188,6 @@ inline bool bit_test(T a, T flag) {
     return (static_cast<U>(a) & static_cast<U>(flag)) != 0;
 }
 
-// 字节读写：修复有符号左移 UB
 inline u8 read_u8(const u8* p) { return p[0]; }
 inline u16 read_u16_le(const u8* p) {
     return (u16)((u16)p[0] | ((u16)p[1] << 8));
@@ -1259,7 +1259,7 @@ inline void write_u64_be(u8* p, u64 v) {
 }
 
 class PerfCounter {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
     LARGE_INTEGER start_;
     static inline LARGE_INTEGER freq_ = []() {
         LARGE_INTEGER f;
@@ -1273,7 +1273,7 @@ public:
     PerfCounter() { reset(); }
 
     void reset() {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
         QueryPerformanceCounter(&start_);
 #else
         clock_gettime(CLOCK_MONOTONIC, &start_);
@@ -1281,7 +1281,7 @@ public:
     }
 
     i64 elapsed_us() const {
-#ifdef PLATFORM_WINDOWS
+#ifdef ZINC_PLATFORM_WINDOWS
         LARGE_INTEGER end;
         QueryPerformanceCounter(&end);
         return ((end.QuadPart - start_.QuadPart) * 1000000) / freq_.QuadPart;
@@ -1355,5 +1355,75 @@ public:
         }
     }
 };
+
+// ============================================
+// 可选旧宏兼容层
+// 默认关闭，避免全局污染。
+// 如果旧代码离不开 ASSERT / DEFER / YU_MAIN / PLATFORM_*，
+// 在 #include "zinc.h" 之前加：
+//   #define ZINC_ENABLE_LEGACY_MACROS
+// ============================================
+#ifdef ZINC_ENABLE_LEGACY_MACROS
+
+    #ifdef ZINC_PLATFORM_WINDOWS
+        #ifndef PLATFORM_WINDOWS
+            #define PLATFORM_WINDOWS
+        #endif
+        #ifdef ZINC_PLATFORM_WIN64
+            #ifndef PLATFORM_WIN64
+                #define PLATFORM_WIN64
+            #endif
+        #else
+            #ifndef PLATFORM_WIN32
+                #define PLATFORM_WIN32
+            #endif
+        #endif
+    #elif defined(ZINC_PLATFORM_ANDROID)
+        #ifndef PLATFORM_ANDROID
+            #define PLATFORM_ANDROID
+        #endif
+    #elif defined(ZINC_PLATFORM_MACOS)
+        #ifndef PLATFORM_MACOS
+            #define PLATFORM_MACOS
+        #endif
+    #elif defined(ZINC_PLATFORM_LINUX)
+        #ifndef PLATFORM_LINUX
+            #define PLATFORM_LINUX
+        #endif
+    #elif defined(ZINC_PLATFORM_UNIX)
+        #ifndef PLATFORM_UNIX
+            #define PLATFORM_UNIX
+        #endif
+    #endif
+
+    #ifdef ZINC_PLATFORM_IOS_SIM
+        #ifndef PLATFORM_IOS_SIM
+            #define PLATFORM_IOS_SIM
+        #endif
+    #endif
+
+    #ifdef ZINC_PLATFORM_IOS
+        #ifndef PLATFORM_IOS
+            #define PLATFORM_IOS
+        #endif
+    #endif
+
+    #ifndef ASSERT
+        #define ASSERT(...) ZINC_ASSERT(__VA_ARGS__)
+    #endif
+
+    #ifndef DEBUG_PRINT
+        #define DEBUG_PRINT(...) ZINC_DEBUG_PRINT(__VA_ARGS__)
+    #endif
+
+    #ifndef DEFER
+        #define DEFER(...) ZINC_DEFER(__VA_ARGS__)
+    #endif
+
+    #ifndef YU_MAIN
+        #define YU_MAIN ZINC_MAIN
+    #endif
+
+#endif // ZINC_ENABLE_LEGACY_MACROS
 
 #endif // ZINC_H
