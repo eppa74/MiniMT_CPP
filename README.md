@@ -5,11 +5,11 @@
 
 [English Version](./README_EN.md)
 
-
 > 📖 **完整全流程命令请看：[命令集.md](./命令集.md)**
 >
->本模型参数可能过大，包括架构，都不适合个人或小团队使用
-> 包含电脑端 / 服务器端、手机端 Termux、Python 生成 tokenizer / tokens.bin / sft.bin、预训练、SFT、推理、断点续训和全部文件清单。
+> 包含电脑端 / 服务器端、手机端 Termux、Python 生成 tokenizer / tokens.bin / sft.bin、贴吧/鲁迅语料清洗、预训练、SFT、推理、断点续训和全部文件清单。
+>
+> ⚠️ 本项目的完整 0.5B / 1B 训练参数与显存需求偏高，不一定适合个人或小团队直接全参训练。手机 Termux 只建议编译验证和 smoke 测试；正式训练请使用 Linux / WSL2 + CUDA 服务器，或改用 LoRA / QLoRA。
 
 一个用 **C++ + LibTorch** 从底层手写的现代小型大语言模型项目。
 
@@ -23,6 +23,7 @@
 - Termux 手机端编译验证 + 极小配置冒烟测试
 - Linux / WSL2 + CUDA 服务器正式训练
 - 为后续人类风格、角色风格、`<think>` 思维链数据微调提供骨架
+- 支持贴吧 / 鲁迅等本地语料清洗、混合与 SFT 数据生成
 
 > 本仓库**不包含**以下文件：
 >
@@ -48,6 +49,7 @@ MiniMT_CPP/
 ├── README.md
 ├── README_EN.md
 ├── 命令集.md
+├── LICENSE
 ├── .gitignore
 ├── CMakeLists.txt
 ├── config.h
@@ -59,10 +61,13 @@ MiniMT_CPP/
 ├── train_sft.cpp
 ├── infer.cpp
 ├── configs/
+│   ├── config_smoke.txt
 │   ├── config_0.5b.txt
-│   ├── config_1b.txt
-│   └── config_smoke.txt
-└── commands_1b_server.txt
+│   └── config_1b.txt
+└── scripts/
+    ├── clean_tieba.py
+    ├── make_mix.py
+    └── make_sft_zsr.py
 ```
 
 仓库包含
@@ -77,7 +82,9 @@ MiniMT_CPP/
 · infer.cpp：KV Cache 推理
 · CMakeLists.txt：Linux / WSL2 / 服务器编译
 · configs/：0.5B、1B、smoke 配置
-· commands_1b_server.txt：服务器训练命令速查
+· scripts/：贴吧清洗、语料混合、狂风格 SFT 数据生成
+· 命令集.md：完整全流程命令
+· LICENSE：GPL-3.0
 
 仓库不包含
 
@@ -102,7 +109,7 @@ mkdir -p data/raw ckpt tokenizer configs
 
 ---
 
-# 二、模型配置
+二、模型配置
 
 0.5B
 
@@ -160,7 +167,7 @@ norm_eps 1e-5
 
 ---
 
-# 三、环境准备
+三、环境准备
 
 1. Linux / WSL2 / GPU 服务器
 
@@ -188,7 +195,7 @@ CUDA 版编译时使用 -DUSE_CUDA=ON，并在代码中通过 USE_CUDA 宏切换
 
 ---
 
-# 四、数据准备
+四、数据准备
 
 1. 原始语料
 
@@ -196,6 +203,13 @@ CUDA 版编译时使用 -DUSE_CUDA=ON，并在代码中通过 USE_CUDA 宏切换
 
 ```text
 data/raw/lccc.jsonl
+```
+
+或：
+
+```text
+data/raw/tieba_raw.txt
+data/raw/luxun.jsonl
 ```
 
 每行至少：
@@ -206,14 +220,38 @@ data/raw/lccc.jsonl
 
 纯文本行也兼容。可以放多个 .jsonl 文件。
 
-2. 训练 BPE 分词器
+2. 贴吧语料清洗
 
 ```bash
 cd MiniMT_CPP
 
+python3 scripts/clean_tieba.py \
+  --inputs data/raw/tieba_raw.txt \
+  --out data/raw/tieba.jsonl \
+  --min-len 4 \
+  --max-len 1000 \
+  --max-lines 500000
+```
+
+3. 贴吧 + 鲁迅混合
+
+```bash
+python3 scripts/make_mix.py \
+  --tieba data/raw/tieba.jsonl \
+  --luxun data/raw/luxun.jsonl \
+  --out data/raw/mix.jsonl \
+  --tieba-per-luxun 4 \
+  --max-tieba-lines 500000
+```
+
+默认约 80% 贴吧 + 20% 鲁迅。只训贴吧可直接用 data/raw/tieba.jsonl。
+
+4. 训练 BPE 分词器
+
+```bash
 python3 prepare_data.py \
   --mode tokenizer \
-  --inputs data/raw/*.jsonl \
+  --inputs data/raw/mix.jsonl \
   --vocab-size 32000 \
   --tokenizer-dir tokenizer
 ```
@@ -228,27 +266,27 @@ tokenizer/merges.txt
 
 词表一旦生成后，预训练、SFT、推理都必须使用同一份，否则 embedding 和输出层形状对不上。
 
-3. 生成预训练 tokens.bin
+5. 生成预训练 tokens.bin
 
 ```bash
 python3 prepare_data.py \
   --mode pretrain \
-  --inputs data/raw/*.jsonl \
+  --inputs data/raw/mix.jsonl \
   --tokenizer-dir tokenizer \
   --out data/tokens.bin
 ```
 
 tokens.bin 是 uint16 的 token ID 流，不是文本，不要用文本编辑器直接打开。
 
-4. 生成 SFT 数据
+6. 生成狂风格 SFT 数据
 
-准备 data/sft_think.jsonl：
-
-```json
-{"prompt": "问题", "thinking": "简短思考过程", "answer": "最终回答"}
+```bash
+python3 scripts/make_sft_zsr.py \
+  --out data/sft_think.jsonl \
+  --repeat 300
 ```
 
-转换：
+准备 data/sft_think.jsonl 后转换：
 
 ```bash
 python3 prepare_data.py \
@@ -269,7 +307,7 @@ SFT 使用格式：
 
 ---
 
-# 五、编译
+五、编译
 
 Linux / WSL2
 
@@ -306,13 +344,13 @@ export LD_LIBRARY_PATH=$TORCH_LIB:$LD_LIBRARY_PATH
 
 ---
 
-# 六、预训练
+六、预训练
 
 train_pretrain 启动后会在终端交互选择模型规模：
 
 ```text
 选择训练模型：
-  y = 0.5B（新 Modern 架构，约 500M）
+  y = 0.5B（约 500M）
   n = 1B  （约 1.02B）
 输入 y 或 n:
 ```
@@ -375,7 +413,7 @@ done
 
 ---
 
-# 七、SFT / 思维链微调
+七、SFT / 思维链微调
 
 ```bash
 ./build/train_sft \
@@ -392,7 +430,7 @@ done
 
 ---
 
-# 八、推理
+八、推理
 
 ```bash
 ./build/infer \
@@ -404,7 +442,7 @@ done
   --temp 0.7 \
   --top-k 40 \
   --top-p 0.9 \
-  --rep-penalty 1.1
+  --rep-penalty 1.15
 ```
 
 输出分两段：
@@ -418,7 +456,7 @@ done
 
 ---
 
-# 九、手机 Termux 冒烟测试
+九、手机 Termux 冒烟测试
 
 手机不要跑 0.5B / 1B 正式训练，只验证编译和最小链路。
 
@@ -452,7 +490,7 @@ export LD_LIBRARY_PATH=$TORCH_LIB:$LD_LIBRARY_PATH
 
 ---
 
-# 十、硬件与数据现实
+十、硬件与数据现实
 
 0.5B
 
@@ -480,7 +518,7 @@ GitHub
 
 ---
 
-# 十一、注意事项
+十一、注意事项
 
 1. 旧 473M ZSR-CPP 权重不能直接加载到新架构
       旧版是 LayerNorm + 普通 Attention；新版是 RMSNorm + RoPE + GQA + SwiGLU，形状和模块名不同。
@@ -494,10 +532,14 @@ GitHub
       首次本地运行前手动建 data/raw、ckpt、tokenizer、configs。
 6. .gitignore 要生效
       防止把大权重、tokens.bin、sft.bin、原始语料误提交。
+7. 贴吧语料注意隐私和版权
+      只本地使用，清洗手机号、QQ、微信、链接、广告、刷屏；不要把原始贴吧数据提交 GitHub。
+8. 当前 tokens.bin 使用 uint16
+      vocab_size 不能超过 65535；要更大词表需把 uint16_t 改成 uint32_t。
 
 ---
 
-# 十二、推荐 .gitignore
+十二、推荐 .gitignore
 
 ```gitignore
 data/raw/*.jsonl
@@ -518,7 +560,7 @@ build/
 
 ---
 
-# 十三、常用命令速查
+十三、常用命令速查
 
 ```bash
 # 建目录
@@ -581,32 +623,32 @@ cmake --build build -j
 
 ---
 
-# 十四、路线图
+十四、路线图
 
-☐ 多卡 DDP / 梯度同步                        
-☐ SDPA / FlashAttention 加速长上下文          
-☐ BF16 混合精度与更省显存的优化器                
-☐ MoE 稀疏专家实验                             
-☐ 更多人类风格 / 角色 / 思维链 SFT 数据            
-☐ 导出 GGUF / 端侧推理接入                      
-☐ 安卓 JNI / APK 推理壳                         
-☐ 与文件管理器 / 代码编辑器整合的本地 AI 工具      
-
----
-
-# 十五、说明与致谢
-
-· PyTorch / LibTorch                      
-· HuggingFace Tokenizers                   
-· 致 开源社区 MiniMind、llama.cpp 等小模型与端侧推理项目                                
-· 致 所有在手机上硬跑大模型、被 Termux OOM 和安卓杀后台折磨过的极客                          
+☐ 多卡 DDP / 梯度同步
+☐ SDPA / FlashAttention 加速长上下文
+☐ BF16 混合精度与更省显存的优化器
+☐ MoE 稀疏专家实验
+☐ 更多人类风格 / 角色 / 思维链 SFT 数据
+☐ 导出 GGUF / 端侧推理接入
+☐ 安卓 JNI / APK 推理壳
+☐ 与文件管理器 / 代码编辑器整合的本地 AI 工具
 
 ---
 
-## License
+十五、说明与致谢
 
-本项目采用 **GPL-3.0（GNU General Public License v3.0）** 开源协议。
+· PyTorch / LibTorch
+· HuggingFace Tokenizers
+· 致 开源社区 MiniMind、llama.cpp 等小模型与端侧推理项目
+· 致 所有在手机上硬跑大模型、被 Termux OOM 和安卓杀后台折磨过的极客
+
+---
+
+License
+
+本项目采用 GPL-3.0（GNU General Public License v3.0） 开源协议。
 
 任何人可以自由使用、修改、分发本项目及其衍生作品，但衍生作品必须以相同协议开源，并保留原版权与协议声明。
 
-详见仓库根目录的 [LICENSE](./LICENSE) 文件。
+详见仓库根目录的 LICENSE 文件。
