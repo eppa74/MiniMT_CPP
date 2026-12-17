@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import os, json, argparse
+import os
+import json
+import argparse
 import numpy as np
 from tokenizers import Tokenizer, models, pre_tokenizers, decoders, trainers, processors
 
@@ -11,6 +13,7 @@ SPECIAL_TOKENS = [
     "<think>", "</think>", "<|end|>"
 ]
 
+
 def read_text_line(line: str) -> str:
     line = line.strip()
     if not line:
@@ -19,14 +22,18 @@ def read_text_line(line: str) -> str:
         try:
             obj = json.loads(line)
             if isinstance(obj, dict):
-                if "text" in obj: return str(obj["text"])
-                if "content" in obj: return str(obj["content"])
+                if "text" in obj:
+                    return str(obj["text"])
+                if "content" in obj:
+                    return str(obj["content"])
         except Exception:
             return line
     return line
 
+
 def train_tokenizer(inputs, vocab_size, out_dir):
     os.makedirs(out_dir, exist_ok=True)
+
     tok = Tokenizer(models.BPE(unk_token="<|unk|>"))
     tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     tok.decoder = decoders.ByteLevel()
@@ -39,20 +46,25 @@ def train_tokenizer(inputs, vocab_size, out_dir):
         initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
         show_progress=True
     )
+
     tok.train(inputs, trainer)
     tok.save(os.path.join(out_dir, "tokenizer.json"))
 
     vocab = tok.get_vocab(with_added_tokens=True)
     id_to_tok = [None] * len(vocab)
+
     for t, i in vocab.items():
         id_to_tok[i] = t
+
     with open(os.path.join(out_dir, "vocab.txt"), "w", encoding="utf-8") as f:
         for t in id_to_tok:
             f.write((t if t is not None else "<|unk|>") + "\n")
 
     with open(os.path.join(out_dir, "tokenizer.json"), "r", encoding="utf-8") as f:
         tj = json.load(f)
+
     merges = tj.get("model", {}).get("merges", [])
+
     with open(os.path.join(out_dir, "merges.txt"), "w", encoding="utf-8") as f:
         f.write("#version: 0.2\n")
         for m in merges:
@@ -60,15 +72,19 @@ def train_tokenizer(inputs, vocab_size, out_dir):
                 f.write(m + "\n")
             elif isinstance(m, (list, tuple)) and len(m) >= 2:
                 f.write(f"{m[0]} {m[1]}\n")
+
     return tok
+
 
 def load_tokenizer(path):
     return Tokenizer.from_file(os.path.join(path, "tokenizer.json"))
+
 
 def build_pretrain_bin(tok, inputs, out_path, add_eos=True):
     eos_id = tok.token_to_id("<|eos|>")
     tmp = out_path + ".tmp"
     n = 0
+
     with open(tmp, "wb") as f:
         for p in inputs:
             with open(p, "r", encoding="utf-8", errors="replace") as fh:
@@ -76,15 +92,21 @@ def build_pretrain_bin(tok, inputs, out_path, add_eos=True):
                     t = read_text_line(line)
                     if not t:
                         continue
+
                     ids = tok.encode(t, add_special_tokens=False).ids
                     if not ids:
                         continue
+
                     np.asarray(ids, dtype=np.uint16).tofile(f)
+
                     if add_eos:
                         np.asarray([eos_id], dtype=np.uint16).tofile(f)
+
                     n += len(ids) + (1 if add_eos else 0)
+
     os.replace(tmp, out_path)
     print(f"[ok] pretrain tokens: {n} -> {out_path}")
+
 
 def build_sft_bin(tok, input_path, out_path, block_size):
     pad_id = tok.token_to_id("<|pad|>")
@@ -96,6 +118,7 @@ def build_sft_bin(tok, input_path, out_path, block_size):
                 line = line.strip()
                 if not line:
                     continue
+
                 try:
                     obj = json.loads(line)
                 except Exception:
@@ -105,12 +128,16 @@ def build_sft_bin(tok, input_path, out_path, block_size):
                     prompt = obj.get("prompt", obj.get("instruction", ""))
                     thinking = obj.get("thinking", "")
                     answer = obj.get("answer", obj.get("output", ""))
+
                     prefix = f"<|user|>{prompt}<|assistant|>"
                     target = f"<think>{thinking}</think>{answer}<|end|>"
+
                     p_ids = tok.encode(prefix, add_special_tokens=False).ids
                     t_ids = tok.encode(target, add_special_tokens=False).ids
+
                     seq = p_ids + t_ids
                     prefix_len = len(p_ids)
+
                 elif "text" in obj:
                     seq = tok.encode(obj["text"], add_special_tokens=False).ids
                     prefix_len = 0
@@ -118,10 +145,13 @@ def build_sft_bin(tok, input_path, out_path, block_size):
                     continue
 
                 seq = seq[:block_size + 1]
+
                 x = [pad_id] * block_size
                 y = [-100] * block_size
+
                 L = len(seq)
                 valid = 0
+
                 for i in range(block_size):
                     if i < L - 1:
                         x[i] = seq[i]
@@ -131,6 +161,7 @@ def build_sft_bin(tok, input_path, out_path, block_size):
                     else:
                         x[i] = pad_id
                         y[i] = -100
+
                 if valid == 0:
                     continue
 
@@ -139,6 +170,7 @@ def build_sft_bin(tok, input_path, out_path, block_size):
                 total_written += 1
 
     print(f"[ok] sft records: {total_written}, block_size={block_size} -> {out_path}")
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -155,12 +187,20 @@ def main():
         assert args.inputs, "需要 --inputs"
         train_tokenizer(args.inputs, args.vocab_size, args.tokenizer_dir)
         print("[ok] tokenizer saved")
+
     elif args.mode == "pretrain":
         tok = load_tokenizer(args.tokenizer_dir)
         build_pretrain_bin(tok, args.inputs, args.out or "data/tokens.bin")
+
     elif args.mode == "sft":
         tok = load_tokenizer(args.tokenizer_dir)
-        build_sft_bin(tok, args.input, args.out or "data/sft.bin", args.block_size)
+        build_sft_bin(
+            tok,
+            args.input,
+            args.out or "data/sft.bin",
+            args.block_size
+        )
+
 
 if __name__ == "__main__":
     main()
