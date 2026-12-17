@@ -19,17 +19,22 @@ struct TokenBinDataset {
     std::string path;
     std::mt19937_64 rng;
 
-    TokenBinDataset(const std::string& p, uint64_t seed = 42) : path(p), rng(seed) {
+    TokenBinDataset(const std::string& p, uint64_t seed = 42)
+        : path(p), rng(seed) {
         fd = open(path.c_str(), O_RDONLY);
         if (fd < 0) throw std::runtime_error("无法打开 tokens.bin: " + path);
+
         struct stat st;
         fstat(fd, &st);
         file_size = (size_t)st.st_size;
+
         mapped = mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
         if (mapped == MAP_FAILED) {
-            close(fd); fd = -1;
+            close(fd);
+            fd = -1;
             throw std::runtime_error("mmap 失败: " + path);
         }
+
         num_tokens = file_size / sizeof(uint16_t);
     }
 
@@ -52,7 +57,9 @@ struct TokenBinDataset {
 
     size_t random_start(int block_size) {
         if (num_tokens <= (size_t)block_size + 2) return 0;
-        std::uniform_int_distribution<size_t> dist(0, num_tokens - block_size - 2);
+        std::uniform_int_distribution<size_t> dist(
+            0, num_tokens - block_size - 2
+        );
         return dist(rng);
     }
 };
@@ -71,14 +78,18 @@ struct SftBinDataset {
         : path(p), block_size(bs), rng(seed) {
         fd = open(path.c_str(), O_RDONLY);
         if (fd < 0) throw std::runtime_error("无法打开 sft.bin: " + path);
+
         struct stat st;
         fstat(fd, &st);
         file_size = (size_t)st.st_size;
+
         mapped = mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
         if (mapped == MAP_FAILED) {
-            close(fd); fd = -1;
+            close(fd);
+            fd = -1;
             throw std::runtime_error("mmap 失败: " + path);
         }
+
         record_bytes = (size_t)block_size * (2 + 4);
         num_records = file_size / record_bytes;
     }
@@ -90,15 +101,21 @@ struct SftBinDataset {
 
     size_t size() const { return num_records; }
 
-    bool get_record(size_t idx, std::vector<int64_t>& x, std::vector<int64_t>& y) {
+    bool get_record(size_t idx,
+                    std::vector<int64_t>& x,
+                    std::vector<int64_t>& y) {
         if (num_records == 0) return false;
         idx %= num_records;
-        const uint8_t* base = (const uint8_t*)mapped + idx * record_bytes;
+
+        const uint8_t* base =
+            (const uint8_t*)mapped + idx * record_bytes;
         const uint16_t* in_ptr = (const uint16_t*)base;
-        const int32_t* lb_ptr = (const int32_t*)(base + (size_t)block_size * 2);
+        const int32_t* lb_ptr =
+            (const int32_t*)(base + (size_t)block_size * 2);
 
         x.resize(block_size);
         y.resize(block_size);
+
         int valid = 0;
         for (int i = 0; i < block_size; ++i) {
             x[i] = (int64_t)in_ptr[i];
@@ -109,16 +126,19 @@ struct SftBinDataset {
     }
 };
 
-inline torch::Tensor masked_cross_entropy(torch::Tensor logits, torch::Tensor targets) {
+inline torch::Tensor masked_cross_entropy(torch::Tensor logits,
+                                          torch::Tensor targets) {
     int V = (int)logits.size(-1);
     auto logits_flat = logits.reshape({-1, V});
     auto targets_flat = targets.reshape({-1});
 
     auto log_probs = torch::log_softmax(logits_flat, -1);
     auto valid = targets_flat != -100;
-    auto safe_targets = torch::where(valid, targets_flat, torch::zeros_like(targets_flat));
+    auto safe_targets =
+        torch::where(valid, targets_flat, torch::zeros_like(targets_flat));
 
-    auto nll = -log_probs.gather(1, safe_targets.unsqueeze(1)).squeeze(1);
+    auto nll =
+        -log_probs.gather(1, safe_targets.unsqueeze(1)).squeeze(1);
     auto denom = valid.sum().clamp_min(1).to(nll.dtype());
     return (nll * valid.to(nll.dtype())).sum() / denom;
 }
