@@ -4,26 +4,42 @@
 #include <string>
 #include <vector>
 #include <cmath>
+#include <cstdlib>
 #include "config.h"
 #include "dataset.h"
 #include "model.h"
 
-std::string arg_value(int argc, char** argv, const std::string& name, const std::string& def) {
-    for (int i = 1; i < argc - 1; ++i) if (argv[i] == name) return argv[i + 1];
+std::string arg_value(int argc, char** argv,
+                      const std::string& name,
+                      const std::string& def) {
+    for (int i = 1; i < argc - 1; ++i) {
+        if (argv[i] == name) return argv[i + 1];
+    }
     return def;
 }
-int arg_int(int argc, char** argv, const std::string& name, int def) {
+
+int arg_int(int argc, char** argv,
+            const std::string& name, int def) {
     return std::stoi(arg_value(argc, argv, name, std::to_string(def)));
 }
-float arg_float(int argc, char** argv, const std::string& name, float def) {
+
+float arg_float(int argc, char** argv,
+                const std::string& name, float def) {
     return std::stof(arg_value(argc, argv, name, std::to_string(def)));
 }
+
 long long read_ll(const std::string& path, long long def = 0) {
-    std::ifstream f(path); long long v = def; if (f) f >> v; return v;
+    std::ifstream f(path);
+    long long v = def;
+    if (f) f >> v;
+    return v;
 }
+
 void write_ll(const std::string& path, long long v) {
-    std::ofstream f(path); f << v;
+    std::ofstream f(path);
+    f << v;
 }
+
 int count_lines(const std::string& path) {
     std::ifstream f(path);
     std::string line;
@@ -31,11 +47,18 @@ int count_lines(const std::string& path) {
     while (std::getline(f, line)) n++;
     return n;
 }
-float cosine_lr(int step, int warmup, int total, float max_lr, float min_lr) {
-    if (step < warmup) return max_lr * (step + 1) / (float)warmup;
-    float p = (float)(step - warmup) / (float)std::max(1, total - warmup);
-    return min_lr + 0.5f * (max_lr - min_lr) * (1.0f + std::cos(3.1415926535f * p));
+
+float cosine_lr(int step, int warmup, int total,
+                float max_lr, float min_lr) {
+    if (step < warmup) {
+        return max_lr * (step + 1) / (float)warmup;
+    }
+    float p = (float)(step - warmup) /
+              (float)std::max(1, total - warmup);
+    return min_lr + 0.5f * (max_lr - min_lr) *
+           (1.0f + std::cos(3.1415926535f * p));
 }
+
 void clip_grad_norm(torch::nn::Module& model, double max_norm = 1.0) {
     double total = 0.0;
     for (auto& p : model.parameters()) {
@@ -82,7 +105,7 @@ std::string ask_model_choice() {
     while (true) {
         std::cout << "========================================\n";
         std::cout << "选择训练模型：\n";
-        std::cout << "  y = 0.5B（新 Modern 架构，约 500M）\n";
+        std::cout << "  y = 0.5B（约 500M）\n";
         std::cout << "  n = 1B  （约 1.02B）\n";
         std::cout << "输入 y 或 n: ";
         std::getline(std::cin, choice);
@@ -97,10 +120,11 @@ std::string ask_model_choice() {
 int main(int argc, char** argv) {
     torch::set_num_threads(arg_int(argc, argv, "--threads", 8));
 
-    std::string data_path = arg_value(argc, argv, "--data", "data/tokens.bin");
-    std::string vocab_path = arg_value(argc, argv, "--vocab", "tokenizer/vocab.txt");
+    std::string data_path =
+        arg_value(argc, argv, "--data", "data/tokens.bin");
+    std::string vocab_path =
+        arg_value(argc, argv, "--vocab", "tokenizer/vocab.txt");
 
-    // 先让用户选择模型规模
     std::string model_choice = ask_model_choice();
 
     ModelConfig cfg;
@@ -122,10 +146,12 @@ int main(int argc, char** argv) {
         std::cout << "已选择：0.5B 模型\n";
     }
 
-    // 命令行显式覆盖路径，默认使用上面选择对应的路径
-    std::string config_path = arg_value(argc, argv, "--config", default_config_path);
-    std::string ckpt_path = arg_value(argc, argv, "--ckpt", default_ckpt_path);
-    std::string step_file = arg_value(argc, argv, "--step-file", default_step_file);
+    std::string config_path =
+        arg_value(argc, argv, "--config", default_config_path);
+    std::string ckpt_path =
+        arg_value(argc, argv, "--ckpt", default_ckpt_path);
+    std::string step_file =
+        arg_value(argc, argv, "--step-file", default_step_file);
 
     int total_steps = arg_int(argc, argv, "--steps", 100000);
     int grad_accum = arg_int(argc, argv, "--grad-accum", 8);
@@ -134,18 +160,11 @@ int main(int argc, char** argv) {
     float max_lr = arg_float(argc, argv, "--lr", 3e-4f);
     float min_lr = arg_float(argc, argv, "--min-lr", 3e-5f);
 
-    // 如果配置目录不存在就创建
-    std::string cfg_dir = config_path.substr(0, config_path.find_last_of('/'));
-    if (!cfg_dir.empty()) {
-        std::string cmd = "mkdir -p " + cfg_dir + " ckpt";
-        std::system(cmd.c_str());
-    }
+    std::system("mkdir -p configs ckpt data tokenizer");
 
-    // 词表大小以 vocab.txt 实际行数为准
     int vlines = count_lines(vocab_path);
     if (vlines > 0) cfg.vocab_size = vlines;
 
-    // 保存本次实际使用的配置，便于以后推理/复现
     save_config(cfg, config_path);
     std::cout << "配置已保存: " << config_path << "\n";
 
@@ -154,7 +173,8 @@ int main(int argc, char** argv) {
               << " | vocab: " << cfg.vocab_size
               << " | block: " << cfg.block_size << std::endl;
 
-    auto model = std::make_shared<MiniMind1B>(cfg);
+    auto model = std::make_shared<MiniMModel>(cfg);
+
     int64_t n_params = 0;
     for (auto& p : model->parameters()) n_params += p.numel();
     std::cout << "params: " << (double)n_params / 1e6 << " M" << std::endl;
@@ -163,7 +183,7 @@ int main(int argc, char** argv) {
         std::cout << "load ckpt: " << ckpt_path << std::endl;
         torch::load(model, ckpt_path);
     } else {
-        std::cout << "未找到已有权重，将随机初始化: " << ckpt_path << std::endl;
+        std::cout << "未找到权重，随机初始化: " << ckpt_path << std::endl;
     }
 
     torch::Device device(torch::kCPU);
@@ -177,19 +197,22 @@ int main(int argc, char** argv) {
 
     torch::optim::SGD optimizer(
         model->parameters(),
-        torch::optim::SGDOptions(max_lr).momentum(0.9).weight_decay(0.01)
+        torch::optim::SGDOptions(max_lr)
+            .momentum(0.9)
+            .weight_decay(0.01)
     );
 
     int start_step = (int)read_ll(step_file, 0);
     std::cout << "start step: " << start_step << std::endl;
-    std::cout << "开始训练，按 Ctrl+C 可中断；每 " << save_every
-              << " 步保存到 " << ckpt_path << std::endl;
-
     model->train();
+
+    std::vector<std::pair<torch::Tensor, torch::Tensor>> empty_kv;
 
     for (int step = start_step; step < total_steps; ++step) {
         float lr = cosine_lr(step, warmup, total_steps, max_lr, min_lr);
-        for (auto& g : optimizer.param_groups()) g.options().set_lr(lr);
+        for (auto& g : optimizer.param_groups()) {
+            g.options().set_lr(lr);
+        }
 
         optimizer.zero_grad();
         float loss_sum = 0.0f;
@@ -199,11 +222,21 @@ int main(int argc, char** argv) {
             std::vector<int64_t> chunk;
             dataset.get_chunk(start, cfg.block_size, chunk);
 
-            auto x = torch::from_blob(chunk.data(), {1, cfg.block_size}, torch::kLong).clone().to(device);
-            auto y = torch::from_blob(chunk.data() + 1, {1, cfg.block_size}, torch::kLong).clone().to(device);
+            auto x = torch::from_blob(
+                chunk.data(),
+                {1, cfg.block_size},
+                torch::kLong
+            ).clone().to(device);
 
-            auto out = model->forward(x, {}, false);
+            auto y = torch::from_blob(
+                chunk.data() + 1,
+                {1, cfg.block_size},
+                torch::kLong
+            ).clone().to(device);
+
+            auto out = model->forward(x, empty_kv, false);
             auto logits = out.first;
+
             auto loss = torch::nn::functional::cross_entropy(
                 logits.view({-1, (int64_t)cfg.vocab_size}),
                 y.view({-1})
@@ -211,6 +244,7 @@ int main(int argc, char** argv) {
 
             loss = loss / grad_accum;
             loss.backward();
+
             loss_sum += loss.item<float>() * grad_accum;
         }
 
@@ -218,14 +252,16 @@ int main(int argc, char** argv) {
         optimizer.step();
 
         if (step % 10 == 0) {
-            std::cout << "Step " << step << " | Loss: " << (loss_sum / grad_accum)
+            std::cout << "Step " << step
+                      << " | Loss: " << (loss_sum / grad_accum)
                       << " | LR: " << lr << std::endl;
         }
 
         if (step > 0 && step % save_every == 0) {
             torch::save(model, ckpt_path);
             write_ll(step_file, step);
-            std::cout << "saved: " << ckpt_path << " step=" << step << std::endl;
+            std::cout << "saved: " << ckpt_path
+                      << " step=" << step << std::endl;
         }
     }
 
