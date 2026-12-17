@@ -29,6 +29,7 @@ struct BPETokenizer {
     std::unordered_map<std::string, int> merge_rank;
     std::unordered_map<uint32_t, std::string> byte_encoder;
     std::unordered_map<std::string, uint8_t> byte_decoder;
+
     std::vector<std::string> specials = {
         "<|pad|>", "<|unk|>", "<|bos|>", "<|eos|>",
         "<|user|>", "<|assistant|>",
@@ -39,8 +40,11 @@ struct BPETokenizer {
 
     void build_byte_tables() {
         auto is_direct = [](int b) {
-            return (b >= 33 && b <= 126) || (b >= 161 && b <= 172) || (b >= 174 && b <= 255);
+            return (b >= 33 && b <= 126) ||
+                   (b >= 161 && b <= 172) ||
+                   (b >= 174 && b <= 255);
         };
+
         int n = 0;
         for (int b = 0; b < 256; ++b) {
             std::string ch;
@@ -48,8 +52,9 @@ struct BPETokenizer {
                 ch.push_back((char)b);
             } else {
                 uint32_t cp = 256 + n++;
-                if (cp <= 0x7F) ch.push_back((char)cp);
-                else if (cp <= 0x7FF) {
+                if (cp <= 0x7F) {
+                    ch.push_back((char)cp);
+                } else if (cp <= 0x7FF) {
                     ch.push_back((char)(0xC0 | (cp >> 6)));
                     ch.push_back((char)(0x80 | (cp & 0x3F)));
                 } else {
@@ -66,7 +71,10 @@ struct BPETokenizer {
     bool load(const std::string& vocab_path, const std::string& merges_path) {
         std::ifstream vf(vocab_path);
         if (!vf.is_open()) return false;
-        id_to_tok.clear(); tok_to_id.clear();
+
+        id_to_tok.clear();
+        tok_to_id.clear();
+
         std::string line;
         while (std::getline(vf, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -74,6 +82,7 @@ struct BPETokenizer {
             id_to_tok.push_back(line);
             tok_to_id[line] = id;
         }
+
         std::ifstream mf(merges_path);
         merge_rank.clear();
         if (mf.is_open()) {
@@ -88,10 +97,12 @@ struct BPETokenizer {
     }
 
     int size() const { return (int)id_to_tok.size(); }
+
     int id(const std::string& t) const {
         auto it = tok_to_id.find(t);
         return it == tok_to_id.end() ? 1 : it->second;
     }
+
     int pad_id() const { return id("<|pad|>"); }
     int unk_id() const { return id("<|unk|>"); }
     int eos_id() const { return id("<|eos|>"); }
@@ -103,13 +114,15 @@ struct BPETokenizer {
 
     std::vector<std::string> byte_level(const std::string& s) const {
         std::vector<std::string> out;
-        for (unsigned char c : s) out.push_back(byte_encoder.at((uint32_t)c));
+        for (unsigned char c : s) {
+            out.push_back(byte_encoder.at((uint32_t)c));
+        }
         return out;
     }
 
     void bpe_merge(std::vector<std::string>& parts) const {
         while (parts.size() >= 2) {
-            int best_rank = 1e9;
+            int best_rank = 1000000000;
             int best_i = -1;
             for (int i = 0; i + 1 < (int)parts.size(); ++i) {
                 std::string key = parts[i] + " " + parts[i + 1];
@@ -141,6 +154,7 @@ struct BPETokenizer {
         std::vector<int64_t> ids;
         size_t i = 0;
         std::string buf;
+
         while (i < text.size()) {
             bool matched = false;
             for (const auto& sp : specials) {
@@ -161,6 +175,7 @@ struct BPETokenizer {
             buf.push_back(text[i]);
             ++i;
         }
+
         if (!buf.empty()) {
             auto sub = encode_one_segment(buf);
             ids.insert(ids.end(), sub.begin(), sub.end());
@@ -171,7 +186,11 @@ struct BPETokenizer {
     std::string decode_token(int tid) const {
         if (tid < 0 || tid >= (int)id_to_tok.size()) return "";
         std::string t = id_to_tok[tid];
-        for (const auto& sp : specials) if (t == sp) return "";
+
+        for (const auto& sp : specials) {
+            if (t == sp) return "";
+        }
+
         std::string out;
         for (const auto& ch : split_utf8_chars(t)) {
             auto it = byte_decoder.find(ch);
