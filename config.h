@@ -30,7 +30,8 @@ inline void save_config(const ModelConfig& c, const std::string& path) {
 inline bool load_config(ModelConfig& c, const std::string& path) {
     std::ifstream f(path);
     if (!f.is_open()) return false;
-    std::string k; double v;
+    std::string k;
+    double v;
     while (f >> k >> v) {
         if (k == "vocab_size") c.vocab_size = (int)v;
         else if (k == "n_embd") c.n_embd = (int)v;
