@@ -9,7 +9,7 @@
 >
 > 包含电脑端 / 服务器端、手机端 Termux、Python 生成 tokenizer / tokens.bin / sft.bin、贴吧/鲁迅语料清洗、预训练、SFT、推理、断点续训和全部文件清单。
 >
-> ⚠️ 本项目的完整 0.5B / 1B 训练参数与显存需求偏高，不一定适合个人或小团队直接全参训练。手机 Termux 只建议编译验证和 smoke 测试；正式训练请使用 Linux / WSL2 + CUDA 服务器，或改用 LoRA / QLoRA。
+> ⚠️ 本项目的 0.5B / 1B / 6B 参数和显存需求偏高，不一定适合个人或小团队直接全参训练。手机 Termux 只建议编译验证和 smoke 测试；正式训练请使用 Linux / WSL2 + CUDA 服务器，或改用 LoRA / QLoRA。6B 当前只是配置和 BF16/SDPA 支持，不代表消费级单卡能训练。
 
 一个用 **C++ + LibTorch** 从底层手写的现代小型大语言模型项目。
 
@@ -19,7 +19,9 @@
 - ByteLevel BPE 分词与固定词表
 - 二进制 token 流 `tokens.bin`
 - 预训练 / SFT 思维链微调 / 推理分离
-- 终端交互选择训练 **0.5B** 或 **1B**
+- 终端交互选择训练 **0.5B / 1B / 6B**
+- 训练默认启用 SDPA，避免物化 `T×T` 注意力分数矩阵
+- 支持 `--bf16` 混合精度
 - Termux 手机端编译验证 + 极小配置冒烟测试
 - Linux / WSL2 + CUDA 服务器正式训练
 - 为后续人类风格、角色风格、`<think>` 思维链数据微调提供骨架
@@ -52,18 +54,22 @@ MiniMT_CPP/
 ├── LICENSE
 ├── .gitignore
 ├── CMakeLists.txt
+├── zinc.h
 ├── config.h
 ├── tokenizer.h
 ├── dataset.h
 ├── model.h
-├── prepare_data.py
+├── train_common.h
+├── sampling.h
 ├── train_pretrain.cpp
 ├── train_sft.cpp
 ├── infer.cpp
+├── prepare_data.py
 ├── configs/
 │   ├── config_smoke.txt
 │   ├── config_0.5b.txt
-│   └── config_1b.txt
+│   ├── config_1b.txt
+│   └── config_6b.txt
 └── scripts/
     ├── clean_tieba.py
     ├── make_mix.py
@@ -72,16 +78,19 @@ MiniMT_CPP/
 
 仓库包含
 
-· config.h：模型配置读写
+· zinc.h：项目精简基础工具头（Args / Path / 日志 / Timer / Random / format 等）
+· config.h：模型配置读写、validate_config
 · tokenizer.h：ByteLevel BPE 的 C++ 实现
-· dataset.h：tokens.bin / sft.bin 的 mmap 读取与 loss mask
-· model.h：RMSNorm / RoPE / GQA / SwiGLU / KV Cache 模型
+· dataset.h：tokens.bin / sft.bin 的 mmap 读取与 masked_cross_entropy
+· model.h：RMSNorm / RoPE / GQA / SwiGLU / KV Cache，训练默认 SDPA
+· train_common.h：0.5B / 1B / 6B 预设、LR、梯度裁剪、设备选择、模型加载、通用训练循环
+· sampling.h：温度 / top-k / top-p / 重复惩罚采样
 · prepare_data.py：BPE 训练、tokens.bin、sft.bin 生成
-· train_pretrain.cpp：预训练，启动时交互选择 0.5B / 1B
+· train_pretrain.cpp：预训练，启动时交互选择 0.5B / 1B / 6B
 · train_sft.cpp：SFT / <think> 思维链微调
-· infer.cpp：KV Cache 推理
+· infer.cpp：KV Cache 推理，支持 --bf16
 · CMakeLists.txt：Linux / WSL2 / 服务器编译
-· configs/：0.5B、1B、smoke 配置
+· configs/：smoke、0.5B、1B、6B 配置
 · scripts/：贴吧清洗、语料混合、狂风格 SFT 数据生成
 · 命令集.md：完整全流程命令
 · LICENSE：GPL-3.0
@@ -110,6 +119,24 @@ mkdir -p data/raw ckpt tokenizer configs
 ---
 
 二、模型配置
+
+smoke
+
+configs/config_smoke.txt
+
+```text
+vocab_size 32000
+n_embd 128
+n_head 4
+n_kv_head 2
+n_layer 2
+block_size 64
+ff_dim 344
+rope_theta 10000
+norm_eps 1e-5
+```
+
+只用于手机 / Termux 编译验证和最小前向、反向、保存测试，不具备实际语言能力。
 
 0.5B
 
@@ -147,23 +174,23 @@ norm_eps 1e-5
 
 约 1.02B 参数。
 
-smoke
+6B
 
-configs/config_smoke.txt
+configs/config_6b.txt
 
 ```text
 vocab_size 32000
-n_embd 128
-n_head 4
-n_kv_head 2
-n_layer 2
-block_size 64
-ff_dim 344
+n_embd 4096
+n_head 32
+n_kv_head 8
+n_layer 32
+block_size 512
+ff_dim 11008
 rope_theta 10000
 norm_eps 1e-5
 ```
 
-只用于手机 / Termux 编译验证和最小前向、反向、保存测试，不具备实际语言能力。
+约 6B 参数。需要 BF16、大显存或多卡；24G / 48G 单卡不足以从零全参训练。
 
 ---
 
@@ -191,7 +218,7 @@ CUDA 版编译时使用 -DUSE_CUDA=ON，并在代码中通过 USE_CUDA 宏切换
 · 使用 F-Droid 或 GitHub 版 Termux，不建议用 Play Store 旧版
 · 安装 clang、cmake、Python、PyTorch C++ 库
 · 安卓共享存储 /storage/... 不能直接执行二进制，需要先复制到 ~ 再运行
-· 手机只建议编译验证和 smoke 测试，不要真正训练 0.5B / 1B 全参数
+· 手机只建议编译验证和 smoke 测试，不要真正训练 0.5B / 1B / 6B 全参数
 
 ---
 
@@ -352,11 +379,17 @@ train_pretrain 启动后会在终端交互选择模型规模：
 选择训练模型：
   y = 0.5B（约 500M）
   n = 1B  （约 1.02B）
-输入 y 或 n:
+  b = 6B  （约 6.0B，需大显存/BF16）
+输入 y / n / b:
 ```
 
-· 输入 y：使用 configs/config_0.5b.txt、ckpt/minimind_0.5b.pt、ckpt/pretrain_step_0.5b.txt
-· 输入 n：使用 configs/config_1b.txt、ckpt/minimind_1b.pt、ckpt/pretrain_step_1b.txt
+对应默认路径：
+
+```text
+y -> configs/config_0.5b.txt, ckpt/minimind_0.5b.pt, ckpt/pretrain_step_0.5b.txt
+n -> configs/config_1b.txt,   ckpt/minimind_1b.pt,   ckpt/pretrain_step_1b.txt
+b -> configs/config_6b.txt,   ckpt/minimind_6b.pt,   ckpt/pretrain_step_6b.txt
+```
 
 运行：
 
@@ -372,6 +405,29 @@ train_pretrain 启动后会在终端交互选择模型规模：
   --save-every 100 \
   --threads 8
 ```
+
+6B / 显存紧张时加 BF16：
+
+```bash
+./build/train_pretrain \
+  --data data/tokens.bin \
+  --vocab tokenizer/vocab.txt \
+  --steps 100000 \
+  --grad-accum 8 \
+  --lr 3e-4 \
+  --min-lr 3e-5 \
+  --warmup 500 \
+  --save-every 100 \
+  --threads 8 \
+  --bf16
+```
+
+说明：
+
+· 训练默认使用 SDPA（scaled_dot_product_attention），不再物化完整 T×T 分数矩阵
+· 需要回退旧注意力路径时加 --no-sdpa
+· --bf16 会把模型转 BF16，loss 前 logits 转 FP32
+· 1B 可不用 BF16；6B 基本必须 BF16
 
 也可以显式覆盖路径：
 
@@ -391,6 +447,7 @@ train_pretrain 启动后会在终端交互选择模型规模：
 ```text
 ckpt/minimind_0.5b.pt + ckpt/pretrain_step_0.5b.txt
 ckpt/minimind_1b.pt   + ckpt/pretrain_step_1b.txt
+ckpt/minimind_6b.pt   + ckpt/pretrain_step_6b.txt
 ```
 
 OOM 被杀后可直接重新运行，也可以套自动重启：
@@ -405,7 +462,8 @@ while true; do
     --lr 3e-4 \
     --min-lr 3e-5 \
     --warmup 500 \
-    --save-every 100
+    --save-every 100 \
+    --bf16
   echo "进程退出，5 秒后从断点继续..."
   sleep 5
 done
@@ -428,6 +486,22 @@ done
   --save-every 200
 ```
 
+6B SFT：
+
+```bash
+./build/train_sft \
+  --data data/sft.bin \
+  --config configs/config_6b.txt \
+  --base ckpt/minimind_6b.pt \
+  --out ckpt/minimind_6b_sft.pt \
+  --step-file ckpt/sft_step_6b.txt \
+  --steps 5000 \
+  --grad-accum 4 \
+  --lr 1e-4 \
+  --save-every 200 \
+  --bf16
+```
+
 ---
 
 八、推理
@@ -445,6 +519,22 @@ done
   --rep-penalty 1.15
 ```
 
+6B 推理建议 BF16：
+
+```bash
+./build/infer \
+  --config configs/config_6b.txt \
+  --vocab tokenizer/vocab.txt \
+  --merges tokenizer/merges.txt \
+  --ckpt ckpt/minimind_6b_sft.pt \
+  --max-new 512 \
+  --temp 0.7 \
+  --top-k 40 \
+  --top-p 0.9 \
+  --rep-penalty 1.15 \
+  --bf16
+```
+
 输出分两段：
 
 ```text
@@ -452,13 +542,13 @@ done
 [回答] ...
 ```
 
-支持 KV Cache、temperature、top-k、top-p、repetition penalty。
+支持 KV Cache、temperature、top-k、top-p、repetition penalty、BF16。
 
 ---
 
 九、手机 Termux 冒烟测试
 
-手机不要跑 0.5B / 1B 正式训练，只验证编译和最小链路。
+手机不要跑 0.5B / 1B / 6B 正式训练，只验证编译和最小链路。
 
 生成随机 test_tokens.bin：
 
@@ -504,11 +594,19 @@ export LD_LIBRARY_PATH=$TORCH_LIB:$LD_LIBRARY_PATH
 · 全参预训练：24G 需要极限优化；48G / 80G 更稳
 · 1B 从零训练实际数据量远大于 LCCC 的 100 多万字，通常需要几十 B token 级语料，具体取决于目标和数据质量
 
+6B
+
+· 推理：FP32 约 24GB，BF16 约 12GB；24G 单卡紧张，48G / 80G 更稳
+· 全参预训练：BF16 + SGD momentum 静态约 36GB，加激活值需要 80G 单卡或多卡
+· 当前代码还没有梯度检查点、DDP / FSDP / ZeRO
+· 24G / 48G 单卡跑 6B 全参不现实
+· 建议 80G 级单卡极限实验，或后续补多卡并行再正式训
+
 手机
 
 · Termux 只适合编译验证和 smoke 测试
 · 共享存储不能直接执行二进制
-· 不要用手机硬训全参数 0.5B / 1B
+· 不要用手机硬训全参数 0.5B / 1B / 6B
 
 GitHub
 
@@ -536,6 +634,8 @@ GitHub
       只本地使用，清洗手机号、QQ、微信、链接、广告、刷屏；不要把原始贴吧数据提交 GitHub。
 8. 当前 tokens.bin 使用 uint16
       vocab_size 不能超过 65535；要更大词表需把 uint16_t 改成 uint32_t。
+9. 6B 当前只是配置和 BF16/SDPA 支持
+      不代表单卡消费级设备能训；没有梯度检查点、DDP / FSDP / ZeRO，正式 6B 训练仍需工程升级。
 
 ---
 
@@ -592,12 +692,20 @@ python3 prepare_data.py \
 cmake -B build -DCMAKE_PREFIX_PATH=$LIBTORCH -DUSE_CUDA=ON
 cmake --build build -j
 
-# 预训练（启动后输入 y=0.5B / n=1B）
+# 预训练（启动后输入 y=0.5B / n=1B / b=6B）
 ./build/train_pretrain \
   --data data/tokens.bin \
   --vocab tokenizer/vocab.txt \
   --grad-accum 8 \
   --save-every 100
+
+# 6B 预训练加 BF16
+./build/train_pretrain \
+  --data data/tokens.bin \
+  --vocab tokenizer/vocab.txt \
+  --grad-accum 8 \
+  --save-every 100 \
+  --bf16
 
 # SFT
 ./build/train_sft \
@@ -625,9 +733,11 @@ cmake --build build -j
 
 十四、路线图
 
-☐ 多卡 DDP / 梯度同步
-☐ SDPA / FlashAttention 加速长上下文
-☐ BF16 混合精度与更省显存的优化器
+☑ SDPA 训练路径
+☑ BF16 支持
+☐ FlashAttention 集成
+☐ 梯度检查点
+☐ 多卡 DDP / FSDP / ZeRO
 ☐ MoE 稀疏专家实验
 ☐ 更多人类风格 / 角色 / 思维链 SFT 数据
 ☐ 导出 GGUF / 端侧推理接入
@@ -652,3 +762,4 @@ License
 任何人可以自由使用、修改、分发本项目及其衍生作品，但衍生作品必须以相同协议开源，并保留原版权与协议声明。
 
 详见仓库根目录的 LICENSE 文件。
+
