@@ -31,6 +31,18 @@ inline ModelConfig preset_1b() {
     return c;
 }
 
+inline ModelConfig preset_6b() {
+    ModelConfig c;
+    c.vocab_size = 32000;
+    c.n_embd = 4096;
+    c.n_head = 32;
+    c.n_kv_head = 8;
+    c.n_layer = 32;
+    c.block_size = 512;
+    c.ff_dim = 11008;
+    return c;
+}
+
 inline long long read_step(const str& path, long long def = 0) {
     std::ifstream f(path);
     long long v = def;
@@ -98,8 +110,16 @@ inline bool load_vocab_size(ModelConfig& cfg, const str& vocab_path) {
     return true;
 }
 
+inline void maybe_bf16(SP<MiniMindModel>& model, const Args& args) {
+    if (args.has("--bf16") || args.value("--dtype", "") == "bf16") {
+        print_info("cast model to bfloat16");
+        model->to(torch::kBFloat16);
+    }
+}
+
 inline SP<MiniMindModel> make_model(
     const ModelConfig& cfg,
+    const Args& args,
     const str& ckpt_base = "",
     const str& ckpt_resume = ""
 ) {
@@ -109,7 +129,8 @@ inline SP<MiniMindModel> make_model(
         std::exit(1);
     }
 
-    auto model = mksp<MiniMindModel>(cfg);
+    bool use_sdpa = !(args.has("--no-sdpa"));
+    auto model = mksp<MiniMindModel>(cfg, use_sdpa);
 
     int64_t n_params = 0;
     for (auto& p : model->parameters()) n_params += p.numel();
@@ -123,6 +144,8 @@ inline SP<MiniMindModel> make_model(
         print_info("resume: ", ckpt_resume);
         torch::load(model, ckpt_resume);
     }
+
+    maybe_bf16(model, args);
     return model;
 }
 
@@ -140,7 +163,8 @@ inline ModelChoice ask_model_preset() {
         println("选择训练模型：");
         println("  y = 0.5B（约 500M）");
         println("  n = 1B  （约 1.02B）");
-        print("输入 y 或 n: ");
+        println("  b = 6B  （约 6.0B，需大显存/BF16）");
+        print("输入 y / n / b: ");
         std::getline(std::cin, choice);
 
         if (choice == "y" || choice == "Y")
@@ -149,6 +173,9 @@ inline ModelChoice ask_model_preset() {
         if (choice == "n" || choice == "N")
             return {preset_1b(), "configs/config_1b.txt",
                     "ckpt/minimind_1b.pt", "ckpt/pretrain_step_1b.txt"};
+        if (choice == "b" || choice == "B")
+            return {preset_6b(), "configs/config_6b.txt",
+                    "ckpt/minimind_6b.pt", "ckpt/pretrain_step_6b.txt"};
 
         println("输入无效，请重新输入。");
     }
