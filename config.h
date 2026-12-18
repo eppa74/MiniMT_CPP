@@ -1,6 +1,5 @@
 #pragma once
-#include <fstream>
-#include <string>
+#include "zinc.h"
 
 struct ModelConfig {
     int vocab_size = 32000;
@@ -14,7 +13,7 @@ struct ModelConfig {
     float norm_eps = 1e-5f;
 };
 
-inline void save_config(const ModelConfig& c, const std::string& path) {
+inline void save_config(const ModelConfig& c, const str& path) {
     std::ofstream f(path);
     f << "vocab_size " << c.vocab_size << "\n";
     f << "n_embd " << c.n_embd << "\n";
@@ -27,10 +26,11 @@ inline void save_config(const ModelConfig& c, const std::string& path) {
     f << "norm_eps " << c.norm_eps << "\n";
 }
 
-inline bool load_config(ModelConfig& c, const std::string& path) {
+inline bool load_config(ModelConfig& c, const str& path) {
     std::ifstream f(path);
     if (!f.is_open()) return false;
-    std::string k;
+
+    str k;
     double v;
     while (f >> k >> v) {
         if (k == "vocab_size") c.vocab_size = (int)v;
@@ -42,6 +42,34 @@ inline bool load_config(ModelConfig& c, const std::string& path) {
         else if (k == "ff_dim") c.ff_dim = (int)v;
         else if (k == "rope_theta") c.rope_theta = (float)v;
         else if (k == "norm_eps") c.norm_eps = (float)v;
+    }
+    return true;
+}
+
+inline bool validate_config(const ModelConfig& c, str& err) {
+    if (c.vocab_size <= 0 || c.vocab_size > 65535) {
+        err = "vocab_size 必须在 1..65535（tokens.bin 当前是 uint16）";
+        return false;
+    }
+    if (c.n_embd <= 0 || c.n_head <= 0 || c.n_kv_head <= 0) {
+        err = "n_embd / n_head / n_kv_head 必须大于 0";
+        return false;
+    }
+    if (c.n_embd % c.n_head != 0) {
+        err = "n_embd 必须能被 n_head 整除";
+        return false;
+    }
+    if (c.n_head % c.n_kv_head != 0) {
+        err = "n_head 必须能被 n_kv_head 整除";
+        return false;
+    }
+    if ((c.n_embd / c.n_head) % 2 != 0) {
+        err = "head_dim 必须是偶数（RoPE 需要）";
+        return false;
+    }
+    if (c.n_layer <= 0 || c.block_size <= 0 || c.ff_dim <= 0) {
+        err = "n_layer / block_size / ff_dim 必须大于 0";
+        return false;
     }
     return true;
 }
