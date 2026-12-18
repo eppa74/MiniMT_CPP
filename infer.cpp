@@ -35,16 +35,30 @@ ZINC_MAIN {
 
     try {
         auto model = mksp<MiniMindModel>(cfg);
+
         print_info("load ckpt: ", ckpt_path);
         torch::load(model, ckpt_path);
+
+        bool use_bf16 =
+            args.has("--bf16") || args.value("--dtype", "") == "bf16";
+
+        if (use_bf16) {
+            print_info("cast model to bfloat16");
+            model->to(torch::kBFloat16);
+        }
 
         torch::Device device(torch::kCPU);
 #ifdef USE_CUDA
         if (torch::cuda::is_available()) {
             device = torch::Device(torch::kCUDA, 0);
             print_info("device: CUDA");
+        } else {
+            print_info("device: CPU");
         }
+#else
+        print_info("device: CPU");
 #endif
+
         model->to(device);
         model->eval();
         torch::NoGradGuard no_grad;
@@ -80,14 +94,21 @@ ZINC_MAIN {
             KVVec past_kv;
             auto out = model->forward(input_tensor, past_kv, true);
             past_kv = out.second;
-            auto logits = out.first[0][out.first.size(1) - 1];
+
+            auto logits = out.first[0][out.first.size(1) - 1]
+                              .to(torch::kFloat32);
 
             print("\n[思考] ");
             Vec<int> recent;
 
             for (int i = 0; i < max_new; ++i) {
-                int next_id = sample_token(logits, temp, top_k, top_p, rep_pen, recent);
-                if (next_id == tok.end_id() || next_id == tok.eos_id()) break;
+                int next_id = sample_token(
+                    logits, temp, top_k, top_p, rep_pen, recent
+                );
+
+                if (next_id == tok.end_id() || next_id == tok.eos_id()) {
+                    break;
+                }
 
                 if (next_id == tok.think_end_id()) {
                     print("\n[回答] ");
@@ -102,12 +123,18 @@ ZINC_MAIN {
 
                 auto next_tensor = torch::full(
                     {1, 1}, next_id,
-                    torch::TensorOptions().dtype(torch::kLong).device(device));
+                    torch::TensorOptions()
+                        .dtype(torch::kLong)
+                        .device(device)
+                );
 
                 out = model->forward(next_tensor, past_kv, true);
                 past_kv = out.second;
-                logits = out.first[0][out.first.size(1) - 1];
+
+                logits = out.first[0][out.first.size(1) - 1]
+                             .to(torch::kFloat32);
             }
+
             println();
         }
     } catch (const std::exception& e) {
