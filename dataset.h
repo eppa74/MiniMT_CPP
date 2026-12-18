@@ -1,14 +1,9 @@
 #pragma once
+#include "zinc.h"
 #include <torch/torch.h>
-#include <string>
-#include <vector>
-#include <cstdint>
-#include <fstream>
-#include <random>
-#include <stdexcept>
-#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 struct TokenBinDataset {
@@ -16,10 +11,10 @@ struct TokenBinDataset {
     void* mapped = nullptr;
     size_t file_size = 0;
     size_t num_tokens = 0;
-    std::string path;
+    str path;
     std::mt19937_64 rng;
 
-    TokenBinDataset(const std::string& p, uint64_t seed = 42)
+    TokenBinDataset(const str& p, u64 seed = 42)
         : path(p), rng(seed) {
         fd = open(path.c_str(), O_RDONLY);
         if (fd < 0) throw std::runtime_error("无法打开 tokens.bin: " + path);
@@ -28,6 +23,12 @@ struct TokenBinDataset {
         fstat(fd, &st);
         file_size = (size_t)st.st_size;
 
+        if (file_size < sizeof(u16)) {
+            close(fd);
+            fd = -1;
+            throw std::runtime_error("tokens.bin 为空或过小: " + path);
+        }
+
         mapped = mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
         if (mapped == MAP_FAILED) {
             close(fd);
@@ -35,7 +36,7 @@ struct TokenBinDataset {
             throw std::runtime_error("mmap 失败: " + path);
         }
 
-        num_tokens = file_size / sizeof(uint16_t);
+        num_tokens = file_size / sizeof(u16);
     }
 
     ~TokenBinDataset() {
@@ -45,20 +46,20 @@ struct TokenBinDataset {
 
     size_t size() const { return num_tokens; }
 
-    void get_chunk(size_t start, int len, std::vector<int64_t>& out) {
-        out.resize(len + 1);
-        const uint16_t* ptr = (const uint16_t*)mapped;
+    void get_chunk(size_t start, int len, Vec<i64>& out) {
+        out.resize((size_t)len + 1);
+        const u16* ptr = (const u16*)mapped;
         for (int i = 0; i < len + 1; ++i) {
-            size_t idx = start + i;
+            size_t idx = start + (size_t)i;
             if (idx >= num_tokens) idx %= num_tokens;
-            out[i] = (int64_t)ptr[idx];
+            out[(size_t)i] = (i64)ptr[idx];
         }
     }
 
     size_t random_start(int block_size) {
         if (num_tokens <= (size_t)block_size + 2) return 0;
         std::uniform_int_distribution<size_t> dist(
-            0, num_tokens - block_size - 2
+            0, num_tokens - (size_t)block_size - 2
         );
         return dist(rng);
     }
@@ -71,10 +72,10 @@ struct SftBinDataset {
     int block_size = 512;
     size_t record_bytes = 0;
     size_t num_records = 0;
-    std::string path;
+    str path;
     std::mt19937_64 rng;
 
-    SftBinDataset(const std::string& p, int bs, uint64_t seed = 42)
+    SftBinDataset(const str& p, int bs, u64 seed = 42)
         : path(p), block_size(bs), rng(seed) {
         fd = open(path.c_str(), O_RDONLY);
         if (fd < 0) throw std::runtime_error("无法打开 sft.bin: " + path);
@@ -82,6 +83,12 @@ struct SftBinDataset {
         struct stat st;
         fstat(fd, &st);
         file_size = (size_t)st.st_size;
+
+        if (file_size < (size_t)block_size * 6) {
+            close(fd);
+            fd = -1;
+            throw std::runtime_error("sft.bin 为空或过小: " + path);
+        }
 
         mapped = mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
         if (mapped == MAP_FAILED) {
@@ -101,26 +108,23 @@ struct SftBinDataset {
 
     size_t size() const { return num_records; }
 
-    bool get_record(size_t idx,
-                    std::vector<int64_t>& x,
-                    std::vector<int64_t>& y) {
+    bool get_record(size_t idx, Vec<i64>& x, Vec<i64>& y) {
         if (num_records == 0) return false;
         idx %= num_records;
 
-        const uint8_t* base =
-            (const uint8_t*)mapped + idx * record_bytes;
-        const uint16_t* in_ptr = (const uint16_t*)base;
+        const u8* base = (const u8*)mapped + idx * record_bytes;
+        const u16* in_ptr = (const u16*)base;
         const int32_t* lb_ptr =
             (const int32_t*)(base + (size_t)block_size * 2);
 
-        x.resize(block_size);
-        y.resize(block_size);
+        x.resize((size_t)block_size);
+        y.resize((size_t)block_size);
 
         int valid = 0;
         for (int i = 0; i < block_size; ++i) {
-            x[i] = (int64_t)in_ptr[i];
-            y[i] = (int64_t)lb_ptr[i];
-            if (y[i] >= 0) valid++;
+            x[(size_t)i] = (i64)in_ptr[i];
+            y[(size_t)i] = (i64)lb_ptr[i];
+            if (y[(size_t)i] >= 0) valid++;
         }
         return valid > 0;
     }
