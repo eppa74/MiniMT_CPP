@@ -1,12 +1,12 @@
 #pragma once
-#include <torch/torch.h>
-#include <cmath>
-#include <vector>
-#include <tuple>
-#include <memory>
-#include <limits>
-#include <string>
+#include "zinc.h"
 #include "config.h"
+#include <torch/torch.h>
+#include <limits>
+#include <cmath>
+#include <tuple>
+
+using KVVec = Vec<std::pair<torch::Tensor, torch::Tensor>>;
 
 inline torch::nn::Linear make_linear(int in_dim,
                                      int out_dim,
@@ -25,9 +25,7 @@ struct RMSNorm : torch::nn::Module {
     }
 
     torch::Tensor forward(torch::Tensor x) {
-        auto norm = x * torch::rsqrt(
-            x.pow(2).mean(-1, true) + eps
-        );
+        auto norm = x * torch::rsqrt(x.pow(2).mean(-1, true) + eps);
         return norm * weight;
     }
 };
@@ -41,31 +39,21 @@ inline torch::Tensor apply_rope(torch::Tensor x,
     int hd = (int)x.size(3);
 
     auto device = x.device();
-    auto long_opts =
-        torch::TensorOptions().dtype(torch::kLong).device(device);
-    auto float_opts =
-        torch::TensorOptions().dtype(torch::kFloat32).device(device);
+    auto long_opts = torch::TensorOptions().dtype(torch::kLong).device(device);
+    auto float_opts = torch::TensorOptions().dtype(torch::kFloat32).device(device);
 
     auto pos = torch::arange(start_pos, start_pos + T, long_opts)
                    .to(torch::kFloat32);
 
     auto idx = torch::arange(0, hd, 2, float_opts);
-
-    auto log_theta = torch::log(
-        torch::full({1}, theta, float_opts)
-    );
-
-    auto inv_freq = torch::exp(
-        -(idx / (float)hd) * log_theta
-    );
+    auto theta_t = torch::full({1}, theta, float_opts);
+    auto inv_freq = 1.0 / torch::pow(theta_t, idx / (float)hd);
 
     auto emb = pos.unsqueeze(1) * inv_freq.unsqueeze(0);
     emb = torch::cat({emb, emb}, -1);
 
-    auto cos =
-        torch::cos(emb).unsqueeze(0).unsqueeze(0).to(x.dtype());
-    auto sin =
-        torch::sin(emb).unsqueeze(0).unsqueeze(0).to(x.dtype());
+    auto cos = torch::cos(emb).unsqueeze(0).unsqueeze(0).to(x.dtype());
+    auto sin = torch::sin(emb).unsqueeze(0).unsqueeze(0).to(x.dtype());
 
     auto x1 = x.slice(-1, 0, hd / 2);
     auto x2 = x.slice(-1, hd / 2, hd);
@@ -92,24 +80,21 @@ struct Attention : torch::nn::Module {
         : n_head(n_head_),
           n_kv_head(n_kv_head_),
           rope_theta(theta) {
+        if (n_embd % n_head != 0) {
+            throw std::runtime_error("n_embd 不能被 n_head 整除");
+        }
+        if (n_head % n_kv_head != 0) {
+            throw std::runtime_error("n_head 不能被 n_kv_head 整除");
+        }
         head_dim = n_embd / n_head;
+        if (head_dim % 2 != 0) {
+            throw std::runtime_error("head_dim 必须是偶数");
+        }
 
-        q_proj = register_module(
-            "q_proj",
-            make_linear(n_embd, n_head * head_dim, false)
-        );
-        k_proj = register_module(
-            "k_proj",
-            make_linear(n_embd, n_kv_head * head_dim, false)
-        );
-        v_proj = register_module(
-            "v_proj",
-            make_linear(n_embd, n_kv_head * head_dim, false)
-        );
-        o_proj = register_module(
-            "o_proj",
-            make_linear(n_head * head_dim, n_embd, false)
-        );
+        q_proj = register_module("q_proj", make_linear(n_embd, n_head * head_dim, false));
+        k_proj = register_module("k_proj", make_linear(n_embd, n_kv_head * head_dim, false));
+        v_proj = register_module("v_proj", make_linear(n_embd, n_kv_head * head_dim, false));
+        o_proj = register_module("o_proj", make_linear(n_head * head_dim, n_embd, false));
     }
 
     std::tuple<torch::Tensor, torch::Tensor, torch::Tensor>
@@ -166,15 +151,9 @@ struct Attention : torch::nn::Module {
             torch::matmul(q, k.transpose(-2, -1)) /
             std::sqrt((float)head_dim);
 
-        auto long_opts =
-            torch::TensorOptions().dtype(torch::kLong).device(x.device());
-
-        auto q_pos =
-            torch::arange(past_len, past_len + T, long_opts)
-                .unsqueeze(1);
-
-        auto k_pos =
-            torch::arange(0, S, long_opts).unsqueeze(0);
+        auto long_opts = torch::TensorOptions().dtype(torch::kLong).device(x.device());
+        auto q_pos = torch::arange(past_len, past_len + T, long_opts).unsqueeze(1);
+        auto k_pos = torch::arange(0, S, long_opts).unsqueeze(0);
 
         auto mask = k_pos > q_pos;
 
@@ -200,18 +179,9 @@ struct SwiGLU : torch::nn::Module {
     torch::nn::Linear w3{nullptr};
 
     SwiGLU(int n_embd, int ff_dim) {
-        w1 = register_module(
-            "w1",
-            make_linear(n_embd, ff_dim, false)
-        );
-        w3 = register_module(
-            "w3",
-            make_linear(n_embd, ff_dim, false)
-        );
-        w2 = register_module(
-            "w2",
-            make_linear(ff_dim, n_embd, false)
-        );
+        w1 = register_module("w1", make_linear(n_embd, ff_dim, false));
+        w3 = register_module("w3", make_linear(n_embd, ff_dim, false));
+        w2 = register_module("w2", make_linear(ff_dim, n_embd, false));
     }
 
     torch::Tensor forward(torch::Tensor x) {
@@ -222,28 +192,21 @@ struct SwiGLU : torch::nn::Module {
 };
 
 struct Block : torch::nn::Module {
-    std::shared_ptr<RMSNorm> norm1;
-    std::shared_ptr<Attention> attn;
-    std::shared_ptr<RMSNorm> norm2;
-    std::shared_ptr<SwiGLU> ffn;
+    SP<RMSNorm> norm1;
+    SP<Attention> attn;
+    SP<RMSNorm> norm2;
+    SP<SwiGLU> ffn;
 
     Block(const ModelConfig& cfg) {
-        norm1 = std::make_shared<RMSNorm>(
-            cfg.n_embd, cfg.norm_eps
-        );
-        attn = std::make_shared<Attention>(
+        norm1 = mksp<RMSNorm>(cfg.n_embd, cfg.norm_eps);
+        attn = mksp<Attention>(
             cfg.n_embd,
             cfg.n_head,
             cfg.n_kv_head,
             cfg.rope_theta
         );
-        norm2 = std::make_shared<RMSNorm>(
-            cfg.n_embd, cfg.norm_eps
-        );
-        ffn = std::make_shared<SwiGLU>(
-            cfg.n_embd,
-            cfg.ff_dim
-        );
+        norm2 = mksp<RMSNorm>(cfg.n_embd, cfg.norm_eps);
+        ffn = mksp<SwiGLU>(cfg.n_embd, cfg.ff_dim);
 
         register_module("norm1", norm1);
         register_module("attn", attn);
@@ -255,27 +218,21 @@ struct Block : torch::nn::Module {
     forward(torch::Tensor x,
             const torch::Tensor& past_k,
             const torch::Tensor& past_v) {
-        auto a = attn->forward(
-            norm1->forward(x),
-            past_k,
-            past_v
-        );
-
+        auto a = attn->forward(norm1->forward(x), past_k, past_v);
         auto y = x + std::get<0>(a);
         y = y + ffn->forward(norm2->forward(y));
-
         return {y, std::get<1>(a), std::get<2>(a)};
     }
 };
 
-struct MiniMModel : torch::nn::Module {
+struct MiniMindModel : torch::nn::Module {
     ModelConfig cfg;
     torch::nn::Embedding tok_emb{nullptr};
-    std::vector<std::shared_ptr<Block>> blocks;
-    std::shared_ptr<RMSNorm> norm_f;
+    Vec<SP<Block>> blocks;
+    SP<RMSNorm> norm_f;
     torch::nn::Linear head{nullptr};
 
-    MiniMModel(const ModelConfig& c) : cfg(c) {
+    MiniMindModel(const ModelConfig& c) : cfg(c) {
         tok_emb = register_module(
             "tok_emb",
             torch::nn::Embedding(
@@ -284,18 +241,12 @@ struct MiniMModel : torch::nn::Module {
         );
 
         for (int i = 0; i < c.n_layer; ++i) {
-            auto b = std::make_shared<Block>(c);
+            auto b = mksp<Block>(c);
             blocks.push_back(b);
-            register_module(
-                "block_" + std::to_string(i),
-                b
-            );
+            register_module("block_" + std::to_string(i), b);
         }
 
-        norm_f = std::make_shared<RMSNorm>(
-            c.n_embd,
-            c.norm_eps
-        );
+        norm_f = mksp<RMSNorm>(c.n_embd, c.norm_eps);
         register_module("norm_f", norm_f);
 
         head = register_module(
@@ -304,17 +255,13 @@ struct MiniMModel : torch::nn::Module {
         );
     }
 
-    std::pair<
-        torch::Tensor,
-        std::vector<std::pair<torch::Tensor, torch::Tensor>>
-    > forward(
+    std::pair<torch::Tensor, KVVec> forward(
         torch::Tensor idx,
-        const std::vector<std::pair<torch::Tensor, torch::Tensor>>& past_kv =
-            {},
+        const KVVec& past_kv = {},
         bool use_cache = false
     ) {
         auto x = tok_emb->forward(idx);
-        std::vector<std::pair<torch::Tensor, torch::Tensor>> new_kv;
+        KVVec new_kv;
 
         for (size_t i = 0; i < blocks.size(); ++i) {
             torch::Tensor pk;
@@ -329,10 +276,7 @@ struct MiniMModel : torch::nn::Module {
             x = std::get<0>(out);
 
             if (use_cache) {
-                new_kv.push_back({
-                    std::get<1>(out),
-                    std::get<2>(out)
-                });
+                new_kv.push_back({std::get<1>(out), std::get<2>(out)});
             }
         }
 
