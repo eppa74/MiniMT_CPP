@@ -33,7 +33,7 @@ ZINC_MAIN {
             return 1;
         }
 
-        auto model = make_model(cfg, base_ckpt, out_ckpt);
+        auto model = make_model(cfg, args, base_ckpt, out_ckpt);
         auto device = pick_device();
         model->to(device);
 
@@ -72,7 +72,8 @@ ZINC_MAIN {
         };
 
         auto loss_fn = [](torch::Tensor logits, torch::Tensor y) {
-            return masked_cross_entropy(logits, y);
+            auto logits_f = logits.to(torch::kFloat32);
+            return masked_cross_entropy(logits_f, y);
         };
 
         train_model(model, optimizer, device, ta,
