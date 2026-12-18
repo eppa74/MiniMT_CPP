@@ -13,6 +13,8 @@ SPECIAL_TOKENS = [
     "<think>", "</think>", "<|end|>"
 ]
 
+MAX_VOCAB = 65535
+
 
 def read_text_line(line: str) -> str:
     line = line.strip()
@@ -31,7 +33,16 @@ def read_text_line(line: str) -> str:
     return line
 
 
+def ensure_parent(path: str):
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+
 def train_tokenizer(inputs, vocab_size, out_dir):
+    if vocab_size > MAX_VOCAB:
+        raise ValueError(f"vocab_size={vocab_size} > {MAX_VOCAB}，uint16 tokens.bin 装不下")
+
     os.makedirs(out_dir, exist_ok=True)
 
     tok = Tokenizer(models.BPE(unk_token="<|unk|>"))
@@ -51,8 +62,10 @@ def train_tokenizer(inputs, vocab_size, out_dir):
     tok.save(os.path.join(out_dir, "tokenizer.json"))
 
     vocab = tok.get_vocab(with_added_tokens=True)
-    id_to_tok = [None] * len(vocab)
+    if len(vocab) > MAX_VOCAB:
+        raise ValueError(f"实际词表 {len(vocab)} > {MAX_VOCAB}，uint16 tokens.bin 装不下")
 
+    id_to_tok = [None] * len(vocab)
     for t, i in vocab.items():
         id_to_tok[i] = t
 
@@ -83,7 +96,10 @@ def load_tokenizer(path):
 def build_pretrain_bin(tok, inputs, out_path, add_eos=True):
     eos_id = tok.token_to_id("<|eos|>")
     tmp = out_path + ".tmp"
+    ensure_parent(tmp)
+
     n = 0
+    max_id = 0
 
     with open(tmp, "wb") as f:
         for p in inputs:
@@ -97,6 +113,10 @@ def build_pretrain_bin(tok, inputs, out_path, add_eos=True):
                     if not ids:
                         continue
 
+                    if max(ids) > MAX_VOCAB:
+                        raise ValueError("token id 超过 uint16 上限")
+
+                    max_id = max(max_id, max(ids))
                     np.asarray(ids, dtype=np.uint16).tofile(f)
 
                     if add_eos:
@@ -105,11 +125,16 @@ def build_pretrain_bin(tok, inputs, out_path, add_eos=True):
                     n += len(ids) + (1 if add_eos else 0)
 
     os.replace(tmp, out_path)
-    print(f"[ok] pretrain tokens: {n} -> {out_path}")
+    print(f"[ok] pretrain tokens: {n}, max_id={max_id} -> {out_path}")
 
 
 def build_sft_bin(tok, input_path, out_path, block_size):
+    if block_size <= 0:
+        raise ValueError("block_size 必须大于 0")
+
     pad_id = tok.token_to_id("<|pad|>")
+    ensure_parent(out_path)
+
     total_written = 0
 
     with open(out_path, "wb") as out:
@@ -145,6 +170,11 @@ def build_sft_bin(tok, input_path, out_path, block_size):
                     continue
 
                 seq = seq[:block_size + 1]
+                if not seq:
+                    continue
+
+                if max(seq) > MAX_VOCAB:
+                    raise ValueError("token id 超过 uint16 上限")
 
                 x = [pad_id] * block_size
                 y = [-100] * block_size
