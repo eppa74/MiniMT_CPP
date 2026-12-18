@@ -1,16 +1,11 @@
 #pragma once
-#include <string>
-#include <vector>
-#include <unordered_map>
-#include <fstream>
-#include <algorithm>
-#include <cstdint>
+#include "zinc.h"
 
-inline std::vector<std::string> split_utf8_chars(const std::string& s) {
-    std::vector<std::string> out;
+inline Vec<str> split_utf8_chars(const str& s) {
+    Vec<str> out;
     size_t i = 0;
     while (i < s.size()) {
-        unsigned char c = s[i];
+        u8 c = (u8)s[i];
         int len = 1;
         if ((c & 0x80) == 0) len = 1;
         else if ((c & 0xE0) == 0xC0) len = 2;
@@ -24,13 +19,13 @@ inline std::vector<std::string> split_utf8_chars(const std::string& s) {
 }
 
 struct BPETokenizer {
-    std::vector<std::string> id_to_tok;
-    std::unordered_map<std::string, int> tok_to_id;
-    std::unordered_map<std::string, int> merge_rank;
-    std::unordered_map<uint32_t, std::string> byte_encoder;
-    std::unordered_map<std::string, uint8_t> byte_decoder;
+    Vec<str> id_to_tok;
+    UMap<str, int> tok_to_id;
+    UMap<str, int> merge_rank;
+    UMap<u32, str> byte_encoder;
+    UMap<str, u8> byte_decoder;
 
-    std::vector<std::string> specials = {
+    Vec<str> specials = {
         "<|pad|>", "<|unk|>", "<|bos|>", "<|eos|>",
         "<|user|>", "<|assistant|>",
         "<think>", "</think>", "<|end|>"
@@ -47,11 +42,11 @@ struct BPETokenizer {
 
         int n = 0;
         for (int b = 0; b < 256; ++b) {
-            std::string ch;
+            str ch;
             if (is_direct(b)) {
                 ch.push_back((char)b);
             } else {
-                uint32_t cp = 256 + n++;
+                u32 cp = 256u + (u32)n++;
                 if (cp <= 0x7F) {
                     ch.push_back((char)cp);
                 } else if (cp <= 0x7FF) {
@@ -63,19 +58,19 @@ struct BPETokenizer {
                     ch.push_back((char)(0x80 | (cp & 0x3F)));
                 }
             }
-            byte_encoder[(uint32_t)b] = ch;
-            byte_decoder[ch] = (uint8_t)b;
+            byte_encoder[(u32)b] = ch;
+            byte_decoder[ch] = (u8)b;
         }
     }
 
-    bool load(const std::string& vocab_path, const std::string& merges_path) {
+    bool load(const str& vocab_path, const str& merges_path) {
         std::ifstream vf(vocab_path);
         if (!vf.is_open()) return false;
 
         id_to_tok.clear();
         tok_to_id.clear();
 
-        std::string line;
+        str line;
         while (std::getline(vf, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             int id = (int)id_to_tok.size();
@@ -98,7 +93,7 @@ struct BPETokenizer {
 
     int size() const { return (int)id_to_tok.size(); }
 
-    int id(const std::string& t) const {
+    int id(const str& t) const {
         auto it = tok_to_id.find(t);
         return it == tok_to_id.end() ? 1 : it->second;
     }
@@ -112,20 +107,18 @@ struct BPETokenizer {
     int think_start_id() const { return id("<think>"); }
     int think_end_id() const { return id("</think>"); }
 
-    std::vector<std::string> byte_level(const std::string& s) const {
-        std::vector<std::string> out;
-        for (unsigned char c : s) {
-            out.push_back(byte_encoder.at((uint32_t)c));
-        }
+    Vec<str> byte_level(const str& s) const {
+        Vec<str> out;
+        for (u8 c : s) out.push_back(byte_encoder.at((u32)c));
         return out;
     }
 
-    void bpe_merge(std::vector<std::string>& parts) const {
+    void bpe_merge(Vec<str>& parts) const {
         while (parts.size() >= 2) {
             int best_rank = 1000000000;
             int best_i = -1;
             for (int i = 0; i + 1 < (int)parts.size(); ++i) {
-                std::string key = parts[i] + " " + parts[i + 1];
+                str key = parts[i] + " " + parts[i + 1];
                 auto it = merge_rank.find(key);
                 if (it != merge_rank.end() && it->second < best_rank) {
                     best_rank = it->second;
@@ -138,8 +131,8 @@ struct BPETokenizer {
         }
     }
 
-    std::vector<int64_t> encode_one_segment(const std::string& seg) const {
-        std::vector<int64_t> ids;
+    Vec<i64> encode_one_segment(const str& seg) const {
+        Vec<i64> ids;
         if (seg.empty()) return ids;
         auto parts = byte_level(seg);
         bpe_merge(parts);
@@ -150,10 +143,10 @@ struct BPETokenizer {
         return ids;
     }
 
-    std::vector<int64_t> encode(const std::string& text) const {
-        std::vector<int64_t> ids;
+    Vec<i64> encode(const str& text) const {
+        Vec<i64> ids;
         size_t i = 0;
-        std::string buf;
+        str buf;
 
         while (i < text.size()) {
             bool matched = false;
@@ -183,15 +176,15 @@ struct BPETokenizer {
         return ids;
     }
 
-    std::string decode_token(int tid) const {
+    str decode_token(int tid) const {
         if (tid < 0 || tid >= (int)id_to_tok.size()) return "";
-        std::string t = id_to_tok[tid];
+        const str& t = id_to_tok[tid];
 
         for (const auto& sp : specials) {
             if (t == sp) return "";
         }
 
-        std::string out;
+        str out;
         for (const auto& ch : split_utf8_chars(t)) {
             auto it = byte_decoder.find(ch);
             if (it != byte_decoder.end()) out.push_back((char)it->second);
@@ -200,8 +193,8 @@ struct BPETokenizer {
         return out;
     }
 
-    std::string decode(const std::vector<int64_t>& ids) const {
-        std::string out;
+    str decode(const Vec<i64>& ids) const {
+        str out;
         for (auto id : ids) out += decode_token((int)id);
         return out;
     }
