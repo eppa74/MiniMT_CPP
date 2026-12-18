@@ -2,6 +2,7 @@
 #include "zinc.h"
 #include "config.h"
 #include <torch/torch.h>
+#include <torch/nn/functional.h>
 #include <limits>
 #include <cmath>
 #include <tuple>
@@ -67,6 +68,7 @@ struct Attention : torch::nn::Module {
     int n_kv_head;
     int head_dim;
     float rope_theta;
+    bool use_sdpa;
 
     torch::nn::Linear q_proj{nullptr};
     torch::nn::Linear k_proj{nullptr};
@@ -76,20 +78,20 @@ struct Attention : torch::nn::Module {
     Attention(int n_embd,
               int n_head_,
               int n_kv_head_,
-              float theta)
+              float theta,
+              bool use_sdpa_ = true)
         : n_head(n_head_),
           n_kv_head(n_kv_head_),
-          rope_theta(theta) {
-        if (n_embd % n_head != 0) {
+          rope_theta(theta),
+          use_sdpa(use_sdpa_) {
+        if (n_embd % n_head != 0)
             throw std::runtime_error("n_embd 不能被 n_head 整除");
-        }
-        if (n_head % n_kv_head != 0) {
+        if (n_head % n_kv_head != 0)
             throw std::runtime_error("n_head 不能被 n_kv_head 整除");
-        }
+
         head_dim = n_embd / n_head;
-        if (head_dim % 2 != 0) {
+        if (head_dim % 2 != 0)
             throw std::runtime_error("head_dim 必须是偶数");
-        }
 
         q_proj = register_module("q_proj", make_linear(n_embd, n_head * head_dim, false));
         k_proj = register_module("k_proj", make_linear(n_embd, n_kv_head * head_dim, false));
@@ -127,47 +129,63 @@ struct Attention : torch::nn::Module {
         auto k = k_new;
         auto v = v_new;
 
-        if (past_k.defined() && past_k.numel() > 0) {
+        bool has_cache = past_k.defined() && past_k.numel() > 0;
+
+        if (has_cache) {
             k = torch::cat({past_k, k_new}, 2);
             v = torch::cat({past_v, v_new}, 2);
         }
 
-        int S = (int)k.size(2);
         auto k_cache = k;
         auto v_cache = v;
 
         int reps = n_head / n_kv_head;
         if (reps > 1) {
             k = k.unsqueeze(2)
-                 .expand({B, n_kv_head, reps, S, head_dim})
-                 .reshape({B, n_head, S, head_dim});
+                 .expand({B, n_kv_head, reps, (int)k.size(2), head_dim})
+                 .reshape({B, n_head, (int)k.size(2), head_dim});
 
             v = v.unsqueeze(2)
-                 .expand({B, n_kv_head, reps, S, head_dim})
-                 .reshape({B, n_head, S, head_dim});
+                 .expand({B, n_kv_head, reps, (int)v.size(2), head_dim})
+                 .reshape({B, n_head, (int)v.size(2), head_dim});
         }
 
-        auto scores =
-            torch::matmul(q, k.transpose(-2, -1)) /
-            std::sqrt((float)head_dim);
+        torch::Tensor y;
 
-        auto long_opts = torch::TensorOptions().dtype(torch::kLong).device(x.device());
-        auto q_pos = torch::arange(past_len, past_len + T, long_opts).unsqueeze(1);
-        auto k_pos = torch::arange(0, S, long_opts).unsqueeze(0);
+        // 训练且无 KV Cache：使用 SDPA，避免物化 T×T
+        if (use_sdpa && !has_cache) {
+            auto att = torch::nn::functional::scaled_dot_product_attention(
+                q, k, v,
+                c10::nullopt,
+                0.0,
+                true
+            );
+            y = att.transpose(1, 2)
+                   .contiguous()
+                   .view({B, T, n_head * head_dim});
+        } else {
+            // 推理 / 有 KV Cache：手动因果 mask
+            int S = (int)k.size(2);
+            auto scores =
+                torch::matmul(q, k.transpose(-2, -1)) /
+                std::sqrt((float)head_dim);
 
-        auto mask = k_pos > q_pos;
+            auto long_opts = torch::TensorOptions().dtype(torch::kLong).device(x.device());
+            auto q_pos = torch::arange(past_len, past_len + T, long_opts).unsqueeze(1);
+            auto k_pos = torch::arange(0, S, long_opts).unsqueeze(0);
+            auto mask = k_pos > q_pos;
 
-        scores = scores.masked_fill(
-            mask.unsqueeze(0).unsqueeze(0),
-            -std::numeric_limits<float>::infinity()
-        );
+            scores = scores.masked_fill(
+                mask.unsqueeze(0).unsqueeze(0),
+                -std::numeric_limits<float>::infinity()
+            );
 
-        auto att = torch::softmax(scores, -1);
-
-        auto y = torch::matmul(att, v)
-                     .transpose(1, 2)
-                     .contiguous()
-                     .view({B, T, n_head * head_dim});
+            auto att = torch::softmax(scores, -1);
+            y = torch::matmul(att, v)
+                    .transpose(1, 2)
+                    .contiguous()
+                    .view({B, T, n_head * head_dim});
+        }
 
         return {o_proj->forward(y), k_cache, v_cache};
     }
@@ -197,14 +215,10 @@ struct Block : torch::nn::Module {
     SP<RMSNorm> norm2;
     SP<SwiGLU> ffn;
 
-    Block(const ModelConfig& cfg) {
+    Block(const ModelConfig& cfg, bool use_sdpa = true) {
         norm1 = mksp<RMSNorm>(cfg.n_embd, cfg.norm_eps);
-        attn = mksp<Attention>(
-            cfg.n_embd,
-            cfg.n_head,
-            cfg.n_kv_head,
-            cfg.rope_theta
-        );
+        attn = mksp<Attention>(cfg.n_embd, cfg.n_head, cfg.n_kv_head,
+                               cfg.rope_theta, use_sdpa);
         norm2 = mksp<RMSNorm>(cfg.n_embd, cfg.norm_eps);
         ffn = mksp<SwiGLU>(cfg.n_embd, cfg.ff_dim);
 
@@ -232,7 +246,7 @@ struct MiniMindModel : torch::nn::Module {
     SP<RMSNorm> norm_f;
     torch::nn::Linear head{nullptr};
 
-    MiniMindModel(const ModelConfig& c) : cfg(c) {
+    MiniMindModel(const ModelConfig& c, bool use_sdpa = true) : cfg(c) {
         tok_emb = register_module(
             "tok_emb",
             torch::nn::Embedding(
@@ -241,7 +255,7 @@ struct MiniMindModel : torch::nn::Module {
         );
 
         for (int i = 0; i < c.n_layer; ++i) {
-            auto b = mksp<Block>(c);
+            auto b = mksp<Block>(c, use_sdpa);
             blocks.push_back(b);
             register_module("block_" + std::to_string(i), b);
         }
