@@ -28,7 +28,7 @@ ZINC_MAIN {
         print_info(format("tokens={} vocab={} block={}",
                           dataset.size(), mc.cfg.vocab_size, mc.cfg.block_size));
 
-        auto model = make_model(mc.cfg, ckpt_path);
+        auto model = make_model(mc.cfg, args, ckpt_path);
         auto device = pick_device();
         model->to(device);
 
@@ -62,8 +62,9 @@ ZINC_MAIN {
         };
 
         auto loss_fn = [&](torch::Tensor logits, torch::Tensor y) {
+            auto logits_f = logits.to(torch::kFloat32);
             return torch::nn::functional::cross_entropy(
-                logits.view({-1, mc.cfg.vocab_size}), y.view({-1}));
+                logits_f.view({-1, mc.cfg.vocab_size}), y.view({-1}));
         };
 
         train_model(model, optimizer, device, ta,
